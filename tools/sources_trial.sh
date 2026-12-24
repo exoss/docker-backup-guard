@@ -23,15 +23,16 @@ echo ok > "$work/data/one/marker"
 cat > "$work/docker-compose.yml" <<EOF
 services:
   docker-backup-guard:
-    image: dbg:trial-210
+    image: dbg:trial-211
     command: ["sleep", "180"]
+    healthcheck: {disable: true}
     stop_grace_period: 1s
     volumes:
       - ./backups:/backups
 EOF
 compose up -d
 before=$(compose ps -q)
-docker run -d --name "$project-test" --label backup.enable=true -v "$work/data/one:/data" -v "$second/other disk:/config:ro" "${test_volume[@]}" dbg:trial-210 sleep 180
+docker run -d --name "$project-test" --label backup.enable=true -v "$work/data/one:/data" -v "$second/other disk:/config:ro" "${test_volume[@]}" dbg:trial-211 sleep 180
 touch "$work/backups/restore_active.json"
 if sync_sources; then exit 1; fi
 test "$before" = "$(compose ps -q)"
@@ -45,7 +46,21 @@ test "$(docker exec "$after" cat "/hostfs$second/other disk")" = other
 docker exec "$after" test ! -e "/hostfs$second/unselected"
 sync_sources
 test "$after" = "$(compose ps -q)"
+echo replacement > "$second/new"
+mv "$second/new" "$second/other disk"
+sync_sources
+after=$(compose ps -q)
+test "$(docker exec "$after" cat "/hostfs$second/other disk")" = replacement
 docker rm -f "$project-test"
+# A deployment requiring the old mount must fail health checks and roll back.
+cp "$work/docker-compose.yml" "$work/saved.yml"
+sed -i "s|healthcheck: {disable: true}|healthcheck: {test: ['CMD', 'test', '-f', '/hostfs$work/data/one/marker'], interval: 1s, start_period: 1s, retries: 1}|" "$work/docker-compose.yml"
+if sync_sources; then exit 1; fi
+test ! -e "$work/.guard-sources.pending"
+after=$(compose ps -q)
+test "$(docker inspect -f '{{.State.Health.Status}}' "$after")" = healthy
+test "$(docker exec "$after" cat "/hostfs$work/data/one/marker")" = ok
+mv "$work/saved.yml" "$work/docker-compose.yml"
 sync_sources
 test "$after" != "$(compose ps -q)"
 docker exec "$(compose ps -q)" test ! -e "/hostfs$second/other disk"

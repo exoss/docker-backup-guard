@@ -1,26 +1,26 @@
-# v1.3.0’dan doğrudan 2.1.0’a geçiş
+# v1.3.0’dan doğrudan 2.1.1’e geçiş
 
 [English upgrade and rollback guide](UPGRADE.en.md)
 
 ## Portainer ve otomatik hazırlık
 
-İlk v2.1.0 etiketinde yeni yardımcı araçlar yok. Bu çalışma kopyasını `../guard-2.1.0` olarak kullanın. Portainer Stack dosyasını ve değişkenlerini dışa aktarın. [Proje adını ve sunucudaki yolları](AUTOMATIC_SOURCES.md#türkçe) doğrulayın. Güncel sabitleme aracı imajın sürüm etiketini kontrol eder. `latest` zaten değişmişse mevcut kurulumu ayrı saklayın. Doğrulanmış eski imajı özet kimliğiyle veya önceden alınmış arşivden bulun.
+v2.1.1 çalışma kopyasını `../guard-2.1.1` olarak kullanın. Portainer Stack dosyasını ve değişkenlerini dışa aktarın. [Proje adını ve sunucudaki yolları](AUTOMATIC_SOURCES.md#türkçe) doğrulayın. Güncel sabitleme aracı imajın sürüm etiketini kontrol eder. `latest` zaten değişmişse mevcut kurulumu ayrı saklayın. Doğrulanmış eski imajı özet kimliğiyle veya önceden alınmış arşivden bulun.
 
 Eski kurulumu koruyup durdurduktan ve yeni dosyaları yerleştirdikten sonra mevcut anahtarınız varsa çevrimdışı `check` ve `apply` komutlarının yerine aşağıdaki komutu kullanabilirsiniz. Proje adını uyarlayın. Özel `GUARD_OLD_ENV` ve `GUARD_OLD_RCLONE` değerlerini de `sudo env` ile geçirin.
 
 ```sh
-sudo env COMPOSE_PROJECT_NAME=docker-backup-guard bash ../guard-2.1.0/tools/prepare_upgrade.sh
+sudo env COMPOSE_PROJECT_NAME=docker-backup-guard bash ../guard-2.1.1/tools/prepare_upgrade.sh
 ```
 
 Araç geçişi çevrimdışı yapar, kaynak bağlantılarını üretir ve ayrı bir konteynerden Portainer API erişimini, Gotify sertifikasını ve uzak dizin listesini denetler. Guard kapalı kalır. Kontrol başarısız olursa aktarılan ayarlar korunur. Adresi, sertifikayı veya DNS kaydını düzeltip tekrarlayın. Yerel ters proxy için sertifikadaki alan adını `extra_hosts` ile eşleştirmek gerekebilir. Panel girişini hazırlayıp elle kaynak eklemek yerine [zamanlayıcıyı kurun](AUTOMATIC_SOURCES.md#türkçe). Geri dönüşten önce zamanlayıcıyı kapatın.
 
 ## Önce eski kurulumu koruyun
 
-Ara sürüm kurmanız gerekmez. Yedekleme ve kurtarma işlemlerinin bitmesini bekleyin. Eski proje dizininde, konteynerleri kaldırmadan önce 2.1.0 kaynaklarındaki `tools/preserve_legacy.sh` dosyasını çalıştırın. Özel bir Compose proje adı veya dosyası kullandıysanız aynı `COMPOSE_PROJECT_NAME` ve `COMPOSE_FILE` değerlerini kullanın. Aşağıdaki örnekte yeni kod `../guard-2.1.0` dizinindedir.
+Ara sürüm kurmanız gerekmez. Yedekleme ve kurtarma işlemlerinin bitmesini bekleyin. Eski proje dizininde, konteynerleri kaldırmadan önce 2.1.1 kaynaklarındaki `tools/preserve_legacy.sh` dosyasını çalıştırın. Özel bir Compose proje adı veya dosyası kullandıysanız aynı `COMPOSE_PROJECT_NAME` ve `COMPOSE_FILE` değerlerini kullanın. Aşağıdaki örnekte yeni kod `../guard-2.1.1` dizinindedir.
 
 ```sh
 umask 077
-bash ../guard-2.1.0/tools/preserve_legacy.sh
+bash ../guard-2.1.1/tools/preserve_legacy.sh
 cp -n docker-compose.yml compose.v130.yml
 docker image save -o guard-v130-images.tar $(docker compose -f compose.v130.yml -f compose.v130-pinned.yml config --images)
 docker compose down
@@ -115,7 +115,7 @@ docker compose -f compose.v130.yml -f compose.v130-pinned.yml images
 
 Dönüş, arşivleri, silinen yedekleri veya bulut tarafındaki değişiklikleri geri almaz. Geri dönüş gereksinimi sona erene kadar eski dosyaları koruyun.
 
-## 2.1.0’a yeniden geçiş
+## 2.1.1’e yeniden geçiş
 
 Eski projeyi aynı iki `-f` seçeneğiyle `down` komutunu kullanarak durdurun. Geçişte kullandığınız kaynak yollarıyla `check` ve `apply` işlemlerini tekrarlayın. Yeni paneldeki değişiklikler ve yenilenen rclone bilgileri korunur.
 
@@ -128,9 +128,9 @@ Kaynak kodun kökünde Docker, Compose, Git ve yerel `v1.3.0` etiketi gerekir. E
 ```sh
 docker pull ghcr.io/exoss/docker-backup-guard:1.3.0
 docker compose --env-file /dev/null pull socket-proxy
-docker build -t dbg:trial-210 .
+docker build -t dbg:trial-211 .
 bash tools/upgrade_trial.sh
-docker run --rm --network none -i dbg:trial-210 python - < tools/restic_trial.py
+docker run --rm --network none -i dbg:trial-211 python - < tools/restic_trial.py
 ```
 
 Geçiş denemesi yalnızca oluşturduğu konteynerin verisini değiştirir. Zamanlayıcıda görevi vadesi gelmiş duruma getirir. Eski arşivden kısmi kurtarmayı, yeni yedekten canlı dizin değişimini, eski imajlara dönüşü ve yeniden yükseltmeyi sınar. Rclone hedefi yereldir. Gerçek uzak hedefte bağlantıyı ve örnek kurtarmayı ayrıca doğrulayın.

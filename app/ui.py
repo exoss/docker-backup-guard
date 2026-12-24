@@ -15,7 +15,7 @@ from app.layout import CURRENT
 from app.security import atomic_write, decrypt_value, SecretError
 
 # Constants
-APP_VERSION = "v2.1.0"
+APP_VERSION = "v2.1.1"
 
 
 def load_config():

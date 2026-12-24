@@ -12,7 +12,7 @@ services:
     networks: [control]
 
   docker-backup-guard:
-    image: ${GUARD_IMAGE:-ghcr.io/exoss/docker-backup-guard:2.1.0}
+    image: ${GUARD_IMAGE:-ghcr.io/exoss/docker-backup-guard:2.1.1}
     restart: unless-stopped
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]

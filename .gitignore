@@ -21,3 +21,4 @@ compose.v130-pinned.yml
 compose.v130.yml
 guard-v130-images.tar
 docker-compose.override.yml
+.guard-sources.pending

@@ -12,7 +12,7 @@ Save the existing Compose file. For Portainer, export the Stack and its variable
 docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.project.config_files"}}' docker-backup-guard
 ```
 
-A path under `/data/compose/` typically belongs to Portainer. Keep both definitions aligned when editing the Stack. The timer uses the host copy. It can reapply that copy after a Portainer redeploy. Keep the image pinned and preserve DNS overrides, ports and timezone. Remove manual `/hostfs/...` and Docker volume source mappings from both base definitions. Keep Guard's four storage mounts and the socket proxy. Reserve `docker-compose.override.yml` for generated sources.
+A path under `/data/compose/` typically belongs to Portainer. Keep both definitions aligned when editing the Stack. The timer uses the host copy. Resolve Portainer variables there because the timer ignores project .env files. Use sudo for Compose commands after installation because the generated override is private. It can reapply that copy after a Portainer redeploy. Keep the image pinned and preserve DNS overrides, ports and timezone. Remove manual `/hostfs/...` and Docker volume source mappings from both base definitions. Keep Guard's four storage mounts and the socket proxy. Reserve `docker-compose.override.yml` for generated sources.
 
 ## Install
 
@@ -43,13 +43,13 @@ Set `backup.enable: "true"` on the application and redeploy it. Within about two
 
 When upgrading an existing timer, install the new helper and clear the old `ROOTS` value in `/etc/guard-sources.conf`. Run `sudo systemctl start guard-sources.service`. To restrict bind paths explicitly, use `ROOTS="--allow-root /srv/apps"` and pass the same option during preparation. A selected directory includes its entire subtree. Keep unrelated data outside it.
 
-A source change briefly recreates Guard alone. Jobs and pending recovery markers defer changes. A rejected path stops reconciliation and leaves existing mounts in place. Correct the path, rerun the service and check the log. Removing a label requires recreating the application container. The timer never starts a stopped Guard or pulls an image.
+A source change briefly recreates Guard alone. Jobs and pending recovery markers defer changes. During preparation a rejected path stops the upgrade. During regular checks the timer applies valid sources and reports rejected sources as errors. Correct the path, rerun the service and check the log. Removing a label requires recreating the application container. The timer checks file identities to detect replacements at unchanged paths. If startup fails, it attempts to restore the previous override. A pending marker allows recovery after interruption. Otherwise a stopped Guard stays stopped. The timer never pulls an image.
 
 Before rollback, run `sudo systemctl disable --now guard-sources.timer`, wait for the service to finish and move the generated override aside. Restore the saved base file and follow the rollback guide.
 
 ## Türkçe
 
-Bu çalışma kopyasındaki araçları kullanın. İlk v2.1.0 etiketi zamanlayıcıyı içermez. Pi üzerinde Portainer Stack dosyasını ve değişkenlerini yedekleyin. Yukarıdaki `docker inspect` komutuyla proje adını bulun. Portainer ve sunucudaki Compose dosyalarında aynı mutlak yolları kullanın. Elle eklenen kaynakları çıkarın. Guard’ın dört veri bağlantısını, proxy ayarlarını, saat dilimini ve varsa `extra_hosts` değerini koruyun. Stack değişikliklerini sunucudaki dosyaya da uygulayın.
+Bu çalışma kopyasındaki araçları kullanın. İlk v2.1.0 etiketi zamanlayıcıyı içermez. Pi üzerinde Portainer Stack dosyasını ve değişkenlerini yedekleyin. Yukarıdaki `docker inspect` komutuyla proje adını bulun. Portainer ve sunucudaki Compose dosyalarında aynı mutlak yolları kullanın. Elle eklenen kaynakları çıkarın. Guard’ın dört veri bağlantısını, proxy ayarlarını, saat dilimini ve varsa `extra_hosts` değerini koruyun. Stack değişikliklerini sunucudaki dosyaya da uygulayın. Portainer değişkenlerini burada gerçek değerleriyle tanımlayın. Zamanlayıcı proje .env dosyasını okumaz. Özel ek dosya için kurulumdan sonra Compose komutlarını sudo ile çalıştırın.
 
 [Kurulum komutlarında](#install) proje adını ve dosya yolunu uyarlayın. Servis root olarak çalışır. Dosyaları yalnızca yöneticiler değiştirebilsin. Guard zaten çalışıyorsa `up` adımını atlayın. Portainer üzerinden yeniden dağıtım sonrasında servisi hemen çalıştırıp günlüğü kontrol edin.
 
@@ -57,4 +57,4 @@ Uygulamaya `backup.enable: "true"` etiketini ekleyip yeniden dağıtın. Yaklaş
 
 Mevcut zamanlayıcıyı güncellerken yeni betiği kurun, `/etc/guard-sources.conf` içinde `ROOTS=""` ayarlayın ve `sudo systemctl start guard-sources.service` çalıştırın. İsteğe bağlı dizin sınırı için `ROOTS="--allow-root /srv/apps"` ayarlayıp aynı seçeneği hazırlık komutuna ekleyin. Seçilen dizinin tüm alt ağacı okunabilir.
 
-Yollar değişince yalnız Guard kısa süreliğine yeniden oluşturulur. Etkin işler veya bekleyen kurtarma işlemleri değişikliği erteler. İzin dışı bir yol varsa önceki bağlantılar korunur. Günlüğü inceleyip hatayı düzeltin ve servisi yeniden çalıştırın. Geri dönüşten önce zamanlayıcıyı `sudo systemctl disable --now guard-sources.timer` ile kapatın. Servis bitince üretilen ek dosyayı ayırıp eski Stack’i geri yükleyin.
+Yollar değişince yalnız Guard kısa süreliğine yeniden oluşturulur. Etkin işler veya bekleyen kurtarma işlemleri değişikliği erteler. Hazırlık sırasında geçersiz bir yol geçişi durdurur. Normal kontrollerde geçerli kaynaklar uygulanır ve hatalı yollar raporlanır. Aynı yoldaki dosya değişimleri de algılanır. Başlatma başarısız olursa araç önceki bağlantıları geri yüklemeyi dener. Günlüğü inceleyip hatayı düzeltin ve servisi yeniden çalıştırın. Geri dönüşten önce zamanlayıcıyı `sudo systemctl disable --now guard-sources.timer` ile kapatın. Servis bitince üretilen ek dosyayı ayırıp eski Stack’i geri yükleyin.

@@ -4,13 +4,13 @@
 ![Python](https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54)
 ![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=for-the-badge&logo=Streamlit&logoColor=white)
 ![Rclone](https://img.shields.io/badge/Rclone-333333?style=for-the-badge&logo=rclone&logoColor=white)
-![Version](https://img.shields.io/badge/version-v2.1.0-blue?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-v2.1.1-blue?style=for-the-badge)
 
 Docker Backup Guard backs up Docker volumes, bind mounts and Portainer configuration on Raspberry Pi and Linux servers. It runs on **ARM64 and AMD64**. Use encrypted 7z archives by default or enable incremental Restic snapshots.
 
-> **Upgrading from 1.3.0?** You can go directly to 2.1.0. Preserve the running images and configuration before replacing Compose files. Read the [English migration guide](docs/UPGRADE.en.md) or [Türkçe geçiş kılavuzu](docs/UPGRADE.md).
+> **Upgrading from 1.3.0?** You can go directly to 2.1.1. Preserve the running images and configuration before replacing Compose files. Read the [English migration guide](docs/UPGRADE.en.md) or [Türkçe geçiş kılavuzu](docs/UPGRADE.md).
 
-[Install](#new-installations) · [Upgrade](#upgrading-from-an-earlier-release) · [Recovery](#recovery) · [Live restore](#live-directory-recovery) · [Restic](#optional-incremental-snapshots) · [Release notes](v2.1.0_RELEASE_NOTES.md)
+[Install](#new-installations) · [Upgrade](#upgrading-from-an-earlier-release) · [Recovery](#recovery) · [Live restore](#live-directory-recovery) · [Restic](#optional-incremental-snapshots) · [Release notes](v2.1.1_RELEASE_NOTES.md)
 
 For LAN access, add a second port entry such as `"192.168.1.50:8501:8501"` using the server’s fixed LAN address. This is the server address, shared by all clients that can reach it. HTTP sends credentials in clear text. Prefer HTTPS or the default localhost binding with an SSH tunnel.
 
@@ -28,7 +28,7 @@ For LAN access, add a second port entry such as `"192.168.1.50:8501:8501"` using
 On a Linux host with Docker Compose and Git, start in a directory that does not contain an existing installation.
 
 ```sh
-git clone --branch v2.1.0 --depth 1 https://github.com/exoss/docker-backup-guard.git
+git clone --branch v2.1.1 --depth 1 https://github.com/exoss/docker-backup-guard.git
 cd docker-backup-guard
 umask 077
 mkdir -p config/guard keys backups logs
@@ -44,14 +44,14 @@ docker compose run --rm --no-deps docker-backup-guard python -m app.access
 
 ### Upgrading from an earlier release
 
-The original v2.1.0 checkout below contains the manual workflow. For version checks, Portainer and automatic mounts, use the [updated preparation steps](docs/UPGRADE.en.md#portainer-and-automatic-preparation) from this checkout. If `latest` already changed the running image, stop and identify a verified 1.3.0 rollback image first.
+For version checks, Portainer and automatic mounts, use the [updated preparation steps](docs/UPGRADE.en.md#portainer-and-automatic-preparation) from this checkout. If `latest` already changed the running image, stop and identify a verified 1.3.0 rollback image first.
 
 **1. Preserve the old installation.** Wait for active jobs to finish. Keep the original archive password, key, settings, rclone file and a verified backup off the host. Run the following in the old project directory while both old containers still exist. Use unused filenames and stop on any error. For custom Compose files or paths, follow the [full English guide](docs/UPGRADE.en.md) or [Turkish guide](docs/UPGRADE.md).
 
 ```sh
 umask 077
-git clone --branch v2.1.0 --depth 1 https://github.com/exoss/docker-backup-guard.git ../guard-2.1.0
-bash ../guard-2.1.0/tools/preserve_legacy.sh
+git clone --branch v2.1.1 --depth 1 https://github.com/exoss/docker-backup-guard.git ../guard-2.1.1
+bash ../guard-2.1.1/tools/preserve_legacy.sh
 cp -n docker-compose.yml compose.v130.yml
 docker image save -o guard-v130-images.tar $(docker compose -f compose.v130.yml -f compose.v130-pinned.yml config --images)
 ```
@@ -61,8 +61,8 @@ docker image save -o guard-v130-images.tar $(docker compose -f compose.v130.yml 
 ```sh
 docker compose down
 mkdir -p deploy config/guard keys migration logs
-cp ../guard-2.1.0/deploy/docker-proxy.cfg deploy/
-cp ../guard-2.1.0/docker-compose.yml ../guard-2.1.0/compose.migrate.yml .
+cp ../guard-2.1.1/deploy/docker-proxy.cfg deploy/
+cp ../guard-2.1.1/docker-compose.yml ../guard-2.1.1/compose.migrate.yml .
 unset GUARD_IMAGE
 docker compose --env-file /dev/null pull
 docker compose --env-file /dev/null -f compose.migrate.yml run --rm --no-deps migrate check
@@ -160,7 +160,7 @@ If you don't have an `rclone.conf` yet:
 
 ## Release channels
 
-Compose uses `ghcr.io/exoss/docker-backup-guard:2.1.0` for both migration and the application. Docker Hub also hosts `exoss/docker-backup-guard:2.1.0`. Use a versioned tag for repeatable deployments. Maintainers promote verified releases to `latest` separately. The `edge` tag follows the default branch.
+Compose uses `ghcr.io/exoss/docker-backup-guard:2.1.1` for both migration and the application. Docker Hub also hosts `exoss/docker-backup-guard:2.1.1`. Use a versioned tag for repeatable deployments. Maintainers promote verified releases to `latest` separately. The `edge` tag follows the default branch.
 
 For a local build, replace the pull step with these commands in the same shell.
 
@@ -275,7 +275,7 @@ restore_helper() {
   docker run --rm --network none \
     -v "$PWD/backups:/backups" -v "$PWD/restore.json:/etc/restore.json:ro" \
     -v /srv/demo:/targets/srv/demo -v /var/run/docker.sock:/var/run/docker.sock \
-    --entrypoint python ghcr.io/exoss/docker-backup-guard:2.1.0 -m app.live "$@"
+    --entrypoint python ghcr.io/exoss/docker-backup-guard:2.1.1 -m app.live "$@"
 }
 restore_helper preview --result "$RESULT_ID"
 # After reviewing all replacements, affected containers and the change sample
@@ -315,7 +315,7 @@ On the first complete backup per scope and after seven days, a successful check 
 Run an offline trial with disposable data from this checkout.
 
 ```sh
-docker run --rm --network none --memory 900m -i --entrypoint python ghcr.io/exoss/docker-backup-guard:2.1.0 - < tools/restic_trial.py
+docker run --rm --network none --memory 900m -i --entrypoint python ghcr.io/exoss/docker-backup-guard:2.1.1 - < tools/restic_trial.py
 ```
 
 ## License
