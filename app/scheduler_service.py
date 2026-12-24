@@ -139,39 +139,26 @@ def scheduler_loop():
             except ValueError:
                 hb_interval = 0
             
-            # 4. Check for Changes
-            config_changed = (
-                enabled != current_schedule_enabled or 
-                backup_time != current_schedule_time or
-                hb_url != current_heartbeat_url or
-                hb_interval != current_heartbeat_interval
-            )
-            
-            if config_changed:
-                logger.info("🔄 Configuration changed. Updating scheduler...")
-                schedule.clear()
-                
-                # --- Setup Backup Job ---
+            # Keep each job's next run when unrelated settings change.
+            if (enabled, backup_time) != (current_schedule_enabled, current_schedule_time):
+                schedule.clear("backup")
                 if enabled:
-                    schedule.every().day.at(backup_time).do(start_backup_job)
+                    schedule.every().day.at(backup_time).do(start_backup_job).tag("backup")
                     logger.info(f"📅 Backup Scheduled for {backup_time}")
                 else:
                     logger.info("⏸️ Backup Schedule Disabled.")
-                
-                # --- Setup Heartbeat Job ---
-                if hb_url and hb_interval > 0:
-                    prepared_url = _prepare_heartbeat_url(hb_url)
-                    schedule.every(hb_interval).minutes.do(send_heartbeat, url=prepared_url)
-                    logger.info(f"💓 Heartbeat Enabled: Every {hb_interval} minutes")
-                else:
-                    if hb_url:
-                        logger.info("💓 Heartbeat Disabled (Interval is 0).")
-                    else:
-                        logger.info("💓 Heartbeat Disabled (No URL).")
-
-                # Update State
                 current_schedule_enabled = enabled
                 current_schedule_time = backup_time
+
+            if (hb_url, hb_interval) != (current_heartbeat_url, current_heartbeat_interval):
+                schedule.clear("heartbeat")
+                if hb_url and hb_interval > 0:
+                    prepared_url = _prepare_heartbeat_url(hb_url)
+                    schedule.every(hb_interval).minutes.do(
+                        send_heartbeat, url=prepared_url).tag("heartbeat")
+                    logger.info(f"💓 Heartbeat Enabled: Every {hb_interval} minutes")
+                else:
+                    logger.info("Heartbeat disabled")
                 current_heartbeat_url = hb_url
                 current_heartbeat_interval = hb_interval
 
