@@ -140,7 +140,7 @@ The application manages these automatically via the UI, but you can manually edi
 | `GOTIFY_URL` | Gotify server URL for push notifications | — |
 | `GOTIFY_TOKEN` | Gotify app token | — |
 | `HEALTHCHECK_URL` | Healthcheck.io or Uptime Kuma push URL | — |
-| `VERIFY_SSL` | `true` / `false` for strict TLS certificate verification on outbound monitoring/API requests | `false` |
+| `VERIFY_SSL` | `true` / `false` for strict TLS certificate verification on outbound monitoring/API requests | `true` |
 | `HEARTBEAT_URL` | Uptime Kuma push URL for periodic "system alive" pings | — |
 | `HEARTBEAT_INTERVAL` | Minutes between heartbeat pings (0 = disabled) | `0` |
 | `SCHEDULE_ENABLE` | `true` / `false` to enable daily backups | `false` |
@@ -169,7 +169,7 @@ If you don't have an `rclone.conf` yet:
 *   **Web UI Access:** Protected by a login screen (default credentials set during setup).
 *   **Encryption:** Sensitive environment variables (Tokens, Passwords) are encrypted at rest using `Fernet` (symmetric encryption).
 *   **Backup Encryption:** Archives are encrypted with AES-256. You **must** remember your backup password to restore data!
-*   **TLS Verification:** You can enable strict certificate validation for Portainer, heartbeat, and healthcheck requests with `VERIFY_SSL=true`.
+*   **TLS Verification:** Certificate verification defaults to enabled for Portainer, Gotify, heartbeat and backup healthchecks. Existing explicit settings are preserved.
 
 ---
 
@@ -241,3 +241,11 @@ tar --numeric-owner --acls --xattrs -xpf hostfs.tar
 Use appropriate privileges to restore ownership. Older 7z files may already contain the `hostfs/` tree. Check nested mounts for duplicate directories such as `data/data` or `logs/logs` before copying. Portainer archives retain their separate API export format.
 
 Startup recovery retries recorded container starts and cleans abandoned staging. Reserve `temp_YYYYMMDD_HHMMSS` and `temp_portainer_YYYYMMDD_HHMMSS` in the backup directory for legacy staging only.
+
+## Monitoring and backup coverage
+
+Review the dashboard warning after deploying a new stack. Give each service with persistent data an explicit `backup.enable` label. Use the string `"true"` to include it or `"false"` to silence an intentional exclusion. A full backup can succeed while other services remain outside the selected scope.
+
+Configure separate `HEARTBEAT_URL` and `HEALTHCHECK_URL` monitors. The first tracks scheduler availability, including during uploads. The second tracks backup results. Check Docker health as well as restart counts. A stalled scheduler fails the healthcheck even when Streamlit responds.
+
+See [upgrade notes](UNRELEASED.md) for the TLS default and image changes.

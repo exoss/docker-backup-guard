@@ -1,0 +1,7 @@
+*
+!requirements.txt
+!main.py
+!entrypoint.sh
+!app/
+app/**
+!app/*.py

@@ -1,40 +1,32 @@
-# Hafif ve uyumlu bir Python tabanı
-FROM python:3.9-slim
-
-# Çalışma dizinini ayarla
+FROM python:3.12-slim
 WORKDIR /app
 
-# Gerekli sistem paketlerini ve Rclone'u yükle
-# curl ve unzip rclone kurulumu için gerekli
-RUN apt-get update && apt-get install -y \
-    curl \
-    unzip \
-    tar \
-    p7zip-full \
-    && rm -rf /var/lib/apt/lists/*
+ARG TARGETARCH
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl unzip tar p7zip-full && rm -rf /var/lib/apt/lists/*
 
-# Rclone Kurulumu (Betik ile en son sürümü çeker ve kurar)
-# Doğrudan binary kurulumu için script kullanmak en güvenli ve mimari bağımsız yoldur (ARM/AMD otomatik algılar)
-RUN curl https://rclone.org/install.sh | bash
+# SHA256SUMS from https://downloads.rclone.org/v1.76.1/
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      amd64) sha=76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31 ;; \
+      arm64) sha=3eef4b7ed3f71f9d8c37ab63939caafb35f61441819bb91c53b4ce5c1181c698 ;; \
+      *) echo "Unsupported architecture: $TARGETARCH"; exit 1 ;; \
+    esac; \
+    dist="rclone-v1.76.1-linux-$TARGETARCH"; \
+    curl -fsSL --retry 3 "https://downloads.rclone.org/v1.76.1/$dist.zip" -o /tmp/rclone.zip; \
+    echo "$sha  /tmp/rclone.zip" | sha256sum -c -; \
+    unzip -p /tmp/rclone.zip "$dist/rclone" > /usr/local/bin/rclone; \
+    chmod 755 /usr/local/bin/rclone; rm /tmp/rclone.zip; rclone version
 
-# Python bağımlılıklarını kopyala ve yükle
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-
-# PYTHONPATH ayarı (Import sorunlarını önlemek için)
 ENV PYTHONPATH=/app
-
-# Uygulama kodlarını kopyala
-COPY . .
-
-# Entrypoint scriptine çalıştırma izni ver
+COPY app/ app/
+COPY main.py entrypoint.sh ./
 RUN chmod +x entrypoint.sh
-
-# Streamlit portunu dışarı aç
 EXPOSE 8501
 
-# Healthcheck
-HEALTHCHECK CMD curl --fail http://localhost:8501/_stcore/health || exit 1
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD python -m app.healthcheck && curl --fail --max-time 5 http://localhost:8501/_stcore/health || exit 1
 
-# Uygulamayı başlat (Entrypoint script üzerinden)
 CMD ["./entrypoint.sh"]
