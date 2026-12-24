@@ -51,7 +51,7 @@ def check_space(root, paths):
             result = subprocess.run(["du", "-sb", "--", path], capture_output=True,
                                     timeout=300, check=True)
             size += int(result.stdout.split()[0])
-    if shutil.disk_usage(root).free < reserve + 3 * size:
+    if shutil.disk_usage(root).free <= reserve + 3 * size:
         raise RuntimeError("Insufficient disk space")
 
 

@@ -4,7 +4,11 @@ import logging
 import docker
 import os
 import time
-import concurrent.futures
+from pathlib import Path
+from uuid import uuid4
+import re
+from app.archives import ArchiveStore, save_json
+from app.snapshot import Job, Snapshot, check_space, copy_path, plan_groups, roots
 import shutil
 import subprocess
 import requests
@@ -12,8 +16,6 @@ import requests
 import urllib.parse
 from datetime import datetime
 from dotenv import load_dotenv
-import urllib3
-import warnings
 from app.api_handlers import APIHandler
 from app.config import get_env_bool
 from app.languages import get_text
@@ -65,7 +67,7 @@ class BackupEngine:
         self.rclone_destination = os.getenv("RCLONE_DESTINATION", "backups")
 
         # Decrypt sensitive fields
-        self.backup_password = decrypt_value(os.getenv("BACKUP_PASSWORD"))
+        self.backup_password = None
         self.healthcheck_url = os.getenv("HEALTHCHECK_URL")
         self.verify_ssl = get_env_bool("VERIFY_SSL", False)
         self.portainer_api_configured = bool(
@@ -110,18 +112,15 @@ class BackupEngine:
             result = subprocess.run(
                 cmd, capture_output=True, text=True, timeout=timeout
             )
-            if result.returncode != 0:
-                stderr = (result.stderr or "").strip()
-                stdout = (result.stdout or "").strip()
-                err_msg = stderr if stderr else stdout
-                self._log(f"Rclone Error: {err_msg}", "ERROR")
+            for line in (result.stderr or "").splitlines():
+                if result.returncode or re.search("retry|attempt|error", line, re.I):
+                    self._log("rclone: " + re.sub(r"(?i)(?:https?://|[^ ]*(?:token|secret|password|key)=)\S+", "[redacted]", line), "WARNING")
             return result
         except subprocess.TimeoutExpired:
-            self._log(f"Rclone command timed out: {' '.join(cmd)}", "ERROR")
-            return None
-        except Exception as e:
-            self._log(f"Exception during Rclone operation: {e}", "ERROR")
-            return None
+            self._log(f"Rclone {args[0]} timed out after {timeout}s", "ERROR")
+        except OSError:
+            self._log("Rclone execution failed", "ERROR")
+        return None
 
     def _log(self, message, level="INFO"):
         """Simple logging function wrapper around logging module"""
@@ -130,109 +129,27 @@ class BackupEngine:
         # Also print to stdout if not handled by root logger (redundancy check, though root usually has StreamHandler)
         # print(f"[{level}] {message}")
 
-    def _send_healthcheck(self, status="success", message=""):
-        """
-        Sends a ping to the configured Healthcheck URL.
-        Supports Healthchecks.io and Uptime Kuma (Push).
-        """
+    def _send_healthcheck(self, status="success"):
         if not self.healthcheck_url:
             return
-
-        url = self.healthcheck_url.strip().rstrip("/")
-        final_url = url
-
-        # --- Service Detection & URL Construction ---
-
-        # 1. Healthchecks.io (hc-ping.com)
-        if "hc-ping.com" in url:
-            if status == "start":
-                final_url = f"{url}/start"
-            elif status == "failure":
-                final_url = f"{url}/fail"
-            # "success" uses base URL
-
-            # Healthchecks.io allows POST body for logs
-            if message:
-                try:
-                    self._log(f"Sending Healthcheck (POST) to {final_url}...")
-                    if self.verify_ssl:
-                        _shared_engine_session.post(
-                            final_url,
-                            data=str(message).encode("utf-8"),
-                            timeout=10,
-                            verify=True,
-                        )
-                    else:
-                        with warnings.catch_warnings():
-                            warnings.simplefilter(
-                                "ignore", urllib3.exceptions.InsecureRequestWarning
-                            )
-                            _shared_engine_session.post(
-                                final_url,
-                                data=str(message).encode("utf-8"),
-                                timeout=10,
-                                verify=False,
-                            )
-                    self._log("Healthcheck ping successful.")
-                    return
-                except Exception as e:
-                    self._log(f"Healthcheck ping failed: {e}", "WARNING")
-                    return
-
-        # 2. Uptime Kuma (Push Monitor)
-        elif "/api/push/" in url:
-            # Uptime Kuma Push URL format: .../api/push/TOKEN?status=up&msg=OK&ping=
-            try:
+        url = self.healthcheck_url.strip()
+        try:
+            if "hc-ping.com" in url:
+                url = url.rstrip("/") + {"start": "/start", "failure": "/fail"}.get(status, "")
+            elif status == "start":
+                return
+            elif "/api/push/" in url:
                 parsed = urllib.parse.urlparse(url)
                 query = urllib.parse.parse_qs(parsed.query)
-
-                if status == "success":
-                    query["status"] = ["up"]
-                    query["msg"] = ["Backup Successful"]
-                elif status == "failure":
-                    query["status"] = ["down"]
-                    query["msg"] = [f"Backup Failed: {message}"]
-                elif status == "start":
-                    # Optional: Uptime Kuma doesn't natively have "start" state like HC.io
-                    # We can send a message but keep status=up, or just skip to avoid "flapping"
-                    # Let's send a ping with "Backup Started" message
-                    query["status"] = ["up"]
-                    query["msg"] = ["Backup Process Started"]
-
-                # Update query string
-                new_query = urllib.parse.urlencode(query, doseq=True)
-                final_url = urllib.parse.urlunparse(parsed._replace(query=new_query))
-
-            except Exception as e:
-                self._log(f"Error parsing Uptime Kuma URL: {e}", "WARNING")
-                # Fallback to original URL
-                final_url = url
-
-        # --- Generic Request (GET) ---
-        try:
-            self._log(f"Sending Healthcheck (GET) to {final_url}...")
-            if self.verify_ssl:
-                response = _shared_engine_session.get(final_url, timeout=10, verify=True)
-            else:
-                with warnings.catch_warnings():
-                    warnings.simplefilter(
-                        "ignore", urllib3.exceptions.InsecureRequestWarning
-                    )
-                    response = _shared_engine_session.get(
-                        final_url, timeout=10, verify=False
-                    )
-
-            if response.status_code == 200:
-                self._log("Healthcheck ping successful.")
-            else:
-                self._log(
-                    f"Healthcheck ping returned status code: {response.status_code}",
-                    "WARNING",
-                )
-        except requests.exceptions.SSLError as e:
-            self._log(f"Healthcheck SSL verification failed: {e}", "WARNING")
-        except Exception as e:
-            self._log(f"Healthcheck ping failed: {e}", "WARNING")
+                query.update(status=["up" if status == "success" else "down"], msg=[status])
+                url = parsed._replace(query=urllib.parse.urlencode(query, doseq=True)).geturl()
+            elif status == "failure":
+                # Unknown success-only endpoint. Never send a false success.
+                return
+            response = _shared_engine_session.get(url, timeout=10, verify=self.verify_ssl)
+            response.raise_for_status()
+        except Exception:
+            self._log("Healthcheck delivery failed", "WARNING")
 
     def _run_encrypted_7z(
         self, archive_path, source_path, cwd=None, extra_args=None, timeout=None
@@ -253,33 +170,15 @@ class BackupEngine:
             timeout=timeout,
         )
 
-    def _update_state_file(self, status, size_bytes=0, protected_count=0):
-        """Updates the JSON state file with KPI data."""
-        state_path = os.path.join(self.backup_root, "backup_state.json")
-        data = {}
-
-        # Read existing data to preserve history (e.g. last success)
-        try:
-            with open(state_path, "r") as f:
-                data = json.load(f)
-        except Exception:
-            pass  # Start fresh if corrupt or not found
-
-        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-        data["last_attempt"] = now
-        data["last_status"] = status
-        data["protected_containers"] = protected_count
-
+    def _state(self, kind, status, size=0, count=0, issues=None):
+        path = Path(self.backup_root) / "backup_state.json"
+        data = json.loads(path.read_text()) if path.exists() else {}
+        entry = data if kind == "full" else data.setdefault("scopes", {}).setdefault(kind, {})
+        now = datetime.now().isoformat(timespec="seconds")
+        entry.update(last_status=status, last_attempt=now, issues=issues or [])
         if status == "success":
-            data["last_success"] = now
-            data["last_size_bytes"] = size_bytes
-
-        try:
-            with open(state_path, "w") as f:
-                json.dump(data, f, indent=4)
-        except Exception as e:
-            self._log(f"Failed to update state file: {e}", "WARNING")
+            entry.update(last_success=now, last_size_bytes=size, protected_containers=count)
+        save_json(path, data)
 
     def _resolve_host_path(self, host_path):
         """
@@ -387,121 +286,6 @@ class BackupEngine:
             candidates.append(container)
         return candidates
 
-    def _rclone_sync(self, source_file):
-        """Syncs encrypted file to cloud via Rclone (using subprocess)."""
-        target_path = self._get_rclone_target_path()
-        self._log(f"Starting Rclone sync: {source_file} -> {target_path}")
-        result = self._run_rclone(["copy", source_file, target_path], timeout=1800)
-        if not result or result.returncode != 0:
-            return False
-        self._log("Rclone sync successful.")
-        return True
-
-    def _cleanup_remote_backups(self, retention_days):
-        """Deletes remote backups older than retention_days using rclone."""
-        try:
-            retention_days = int(retention_days)
-        except Exception:
-            retention_days = 7
-
-        if retention_days <= 0:
-            self._log("Remote cleanup skipped (Retention is 0).")
-            return True
-
-        target_path = self._get_rclone_target_path()
-        self._log(
-            f"Running remote cleanup (Retention: {retention_days} days) on {target_path}..."
-        )
-
-        delete_result = self._run_rclone(
-            [
-                "delete",
-                target_path,
-                "--min-age",
-                f"{retention_days}d",
-                "--include",
-                "*.7z",
-            ],
-            timeout=1800,
-        )
-        if not delete_result or delete_result.returncode != 0:
-            return False
-
-        self._run_rclone(["rmdirs", target_path, "--leave-root"], timeout=600)
-        return True
-
-    def perform_portainer_backup(self):
-        """
-        Executes a standalone backup for Portainer Configuration via API.
-        Downloads tar.gz, encrypts to 7z, and uploads via Rclone.
-        """
-        if not self.backup_password:
-            self._log("ERROR: BACKUP_PASSWORD is not set!", "ERROR")
-            return False
-
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        temp_dir = os.path.join(self.backup_root, f"temp_portainer_{timestamp}")
-        os.makedirs(temp_dir, exist_ok=True)
-
-        try:
-            api = APIHandler()
-            if not (api.portainer_url and api.portainer_token):
-                self._log("Portainer credentials missing or incomplete.", "ERROR")
-                return False
-
-            self._log("Starting Standalone Portainer Backup...")
-
-            # 1. Download Backup into temp directory without modification
-            backup_path = api.download_portainer_backup(temp_dir)
-            if not backup_path:
-                self._log("Failed to download Portainer backup.", "ERROR")
-                return False
-            # 2. No validation or renaming; push raw file into 7z
-
-            # 3. Compress & Encrypt (7z)
-            master_archive_name = f"Portainer_Backup_{timestamp}.7z"
-            master_archive_path = os.path.join(self.backup_root, master_archive_name)
-
-            self._log(f"Compressing and Encrypting to {master_archive_name}...")
-
-            result = self._run_encrypted_7z(
-                master_archive_path,
-                backup_path,
-                timeout=600,
-            )
-
-            if result.returncode != 0:
-                self._log(f"Compression Error: {result.stderr}", "ERROR")
-                return False
-
-            # 4. Upload via Rclone
-            success = self._rclone_sync(master_archive_path)
-
-            if success:
-                self._log(
-                    f"Portainer Backup successful and uploaded: {master_archive_name}"
-                )
-                retention_days = os.getenv("RETENTION_DAYS", "7")
-                self._cleanup_remote_backups(retention_days)
-                # Cleanup local archive
-                try:
-                    os.remove(master_archive_path)
-                except:
-                    pass
-                return True
-            else:
-                self._log("Portainer Backup upload failed.", "ERROR")
-                return False
-
-        except Exception as e:
-            self._log(f"Exception during Portainer Backup: {e}", "ERROR")
-            return False
-
-        finally:
-            # Cleanup temp dir
-            if os.path.exists(temp_dir):
-                shutil.rmtree(temp_dir)
-
     def _group_containers(self, candidates):
         """Groups containers by Docker Compose Project."""
         groups = {}
@@ -527,387 +311,235 @@ class BackupEngine:
                 time.sleep(delay)
         raise last_exception
 
-    def _process_group_backup(
-        self,
-        group_name,
-        containers,
-        backup_tree_root,
-        progress_callback=None,
-        lang="en",
-    ):
-        """
-        Stops all containers in the group, copies their volumes preserving structure,
-        and restarts them immediately. Includes retry logic for robustness.
-        """
-        msg = get_text(lang, "progress_processing_group").format(
-            group=group_name, count=len(containers)
-        )
-        self._log(msg)
-        if progress_callback:
-            progress_callback(msg)
-
-        # 1. Collect Unique Volume Paths
-        unique_paths = set()
-
-        # Bulk fetch container states to avoid N+1 API calls during reload.
-        # Chunked into batches of 30 to prevent Docker API URI length limits.
-        container_ids = [c.id for c in containers]
-        fresh_containers = {}
-        if container_ids:
-            try:
-                chunk_size = 30
-                temp_containers = {}
-                for i in range(0, len(container_ids), chunk_size):
-                    chunk = container_ids[i : i + chunk_size]
-                    chunk_res = self.client.containers.list(
-                        all=True, filters={"id": chunk}
-                    )
-                    for c in chunk_res:
-                        temp_containers[c.id] = c
-                fresh_containers = temp_containers
-            except Exception as e:
-                self._log(f"Error bulk fetching containers: {e}", "WARNING")
-
-        for container in containers:
-            try:
-                # Use fresh state if available, otherwise fallback to original object
-                fresh_c = fresh_containers.get(container.id, container)
-
-                # If we couldn't get a fresh state from bulk list, fallback to individual reload
-                # Optimization: O(1) identity check is faster than a dictionary lookup
-                if fresh_c is container:
-                    fresh_c.reload()
-
-                # Check if container is in a transition state (restarting, paused)
-                if fresh_c.status in TRANSITION_STATES:
-                    self._log(
-                        f"Container {fresh_c.name} is in '{fresh_c.status}' state. Waiting 10s...",
-                        "WARNING",
-                    )
-                    time.sleep(10)
-                    fresh_c.reload()
-
-                paths = self.get_container_volumes(fresh_c)
-                unique_paths.update(paths)
-            except Exception as e:
-                self._log(f"Error inspecting container {container.name}: {e}", "ERROR")
-                continue
-
-        if not unique_paths:
-            self._log(f"No volumes found for group {group_name}.", "WARNING")
-            return
-
-        # 2. Stop Phase
-        stopped_containers = []
+    def _notify(self, kind, status, issues=()):
+        msg = f"{kind}: {status} " + ", ".join(issues)
+        self._log(msg, "INFO" if status == "success" else "ERROR")
         try:
-            self._log(f"Stopping group {group_name}...")
-            if progress_callback:
-                progress_callback(
-                    get_text(lang, "progress_stopping").format(group=group_name)
-                )
+            APIHandler().send_gotify_notification(
+                "Docker Backup Guard", msg, priority=5 if status == "success" else 9
+            )
+        except Exception:
+            self._log("Notification delivery failed", "WARNING")
 
-            if containers:
-
-                def _stop_container(container):
-                    try:
-                        # Use retry logic for stopping
-                        self._retry_operation(container.stop, retries=3, delay=5)
-                        return container
-                    except Exception as e:
-                        self._log(
-                            f"Failed to stop {container.name} after retries: {e}",
-                            "WARNING",
-                        )
-                        # If we can't stop it, should we proceed?
-                        # For data safety, maybe yes (snapshot might be fuzzy), but better to warn.
-                        return None
-
-                # Performance Optimization: Parallelize container stopping to reduce I/O wait time
-                # as each stop operation can take up to 10s for graceful exits.
-                with concurrent.futures.ThreadPoolExecutor(
-                    max_workers=min(len(containers), 10)
-                ) as executor:
-                    results = list(executor.map(_stop_container, containers))
-                    stopped_containers = [c for c in results if c is not None]
-
-            # 3. Copy Phase (Snapshot)
-            for src in unique_paths:
+    def _process_group_backup(self, job, members, paths, tree, timeout, result):
+        sources = roots(p for c in members for p in paths[c.id])
+        if not sources:
+            return result
+        active = []
+        for container in members:
+            container.reload()
+            if container.status == "running":
+                active.append(container)
+            elif container.status not in ("created", "exited"):
+                result.errors.append(f"state {container.name}")
+        job.remember([c.id for c in active])
+        pending = []
+        try:
+            for container in active:
+                pending.append(container)
                 try:
-                    # Remove /hostfs prefix to build destination path
-                    # src: /hostfs/opt/npm/data -> relative: opt/npm/data
-                    if src.startswith("/hostfs"):
-                        relative_path = src[len("/hostfs") :].lstrip("/")
-                    else:
-                        # Handle named volumes or other paths
-                        relative_path = src.lstrip("/")
-
-                    dest = os.path.join(backup_tree_root, relative_path)
-                    dest_parent = os.path.dirname(dest)
-
-                    if not os.path.exists(dest_parent):
-                        os.makedirs(dest_parent, exist_ok=True)
-
-                    self._log(f"Snapshotting: {src} -> {dest}")
-                    if progress_callback:
-                        progress_callback(
-                            get_text(lang, "progress_snapshot").format(
-                                path=relative_path
-                            )
-                        )
-
-                    # Check if src is directory
-                    if os.path.isdir(src):
-                        # cp -rp src dest
-                        # If dest does not exist, it creates dest as copy of src
-                        cmd = ["cp", "-rp", src, dest]
-                        subprocess.run(
-                            cmd, check=True, timeout=300
-                        )  # 5 min timeout per volume
-                    else:
-                        # File bind mount
-                        cmd = ["cp", "-p", src, dest]
-                        subprocess.run(cmd, check=True, timeout=60)
-
-                except subprocess.TimeoutExpired:
-                    self._log(f"Timeout while copying {src}", "ERROR")
-                except Exception as e:
-                    self._log(f"Error copying {src}: {e}", "ERROR")
-
-        except Exception as e:
-            self._log(f"Error processing group {group_name}: {e}", "ERROR")
-            if progress_callback:
-                progress_callback(
-                    get_text(lang, "progress_error_group").format(
-                        group=group_name, error=e
-                    )
-                )
-
+                    self._retry_operation(container.stop)
+                except Exception:
+                    result.stop_failed.append(container.name)
+            for source in sources:
+                try:
+                    copy_path(source, tree, timeout)
+                    result.copied.append(source)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    result.errors.append(f"{source} ({type(exc).__name__})")
         finally:
-            # 4. Start Phase
-            self._log(f"Restarting group {group_name}...")
-            if progress_callback:
-                progress_callback(
-                    get_text(lang, "progress_restarting").format(group=group_name)
-                )
+            failed = []
+            for container in pending:
+                try:
+                    if container.name in result.stop_failed:
+                        container.reload()
+                        if container.status == "running":
+                            continue
+                    self._retry_operation(container.start)
+                except Exception:
+                    failed.append(container.id)
+                    result.start_failed.append(container.name)
+                    self._notify(container.name, "restart failed")
+            job.remember(failed)
+        return result
 
-            if stopped_containers:
-
-                def _start_container(container):
-                    try:
-                        # Use retry logic for starting
-                        self._retry_operation(container.start, retries=3, delay=5)
-                    except Exception as e:
-                        self._log(
-                            f"Failed to start {container.name} after retries: {e}",
-                            "ERROR",
-                        )
-
-                # Performance Optimization: Parallelize container starting to reduce service downtime
-                with concurrent.futures.ThreadPoolExecutor(
-                    max_workers=min(len(stopped_containers), 10)
-                ) as executor:
-                    list(executor.map(_start_container, stopped_containers))
-
-    def perform_backup(self, container_id=None, progress_callback=None, lang="en"):
-        """
-        Executes the 'Stack-Aware' backup process.
-        1. Groups containers by Docker Compose Project.
-        2. Stops the entire stack -> Copies volumes (preserving structure) -> Starts stack.
-        3. Compresses the entire file tree.
-        4. Uploads to Cloud.
-        """
-        # 0. Send "Start" Signal to Healthcheck
-        self._send_healthcheck("start")
-
-        if not self.backup_password:
-            self._log("ERROR: BACKUP_PASSWORD is not set!", "ERROR")
-            if progress_callback:
-                progress_callback(get_text(lang, "progress_password_error"))
-            return False
-
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        temp_dir = os.path.join(self.backup_root, f"temp_{timestamp}")
-        os.makedirs(temp_dir, exist_ok=True)
-
-        # Create a root for the file tree inside temp_dir
-        # We use 'hostfs' to indicate these are files from the host
-        backup_tree_root = os.path.join(temp_dir, "hostfs")
-        os.makedirs(backup_tree_root, exist_ok=True)
-
-        if container_id and self.client:
-            candidates = []
-            try:
-                c = self.client.containers.get(container_id)
-                if c.labels.get("backup.enable") == "true":
-                    if self._is_portainer(c):
-                        if self.portainer_api_configured:
-                            self._log(
-                                f"Detected Portainer container: {c.name}. Skipping file-level backup in favor of API backup.",
-                                "INFO",
-                            )
-                        else:
-                            self._log(
-                                f"Detected Portainer container: {c.name}, but API credentials missing. Falling back to Stop/Copy backup.",
-                                "WARNING",
-                            )
-                            candidates.append(c)
-                    else:
-                        candidates.append(c)
-            except docker.errors.NotFound:
-                pass
+    def _snapshot(self, job, stage, container_id, progress, lang):
+        if container_id:
+            container = self.client.containers.get(container_id)
+            candidates = [container] if container.labels.get("backup.enable") == "true" else []
         else:
             candidates = self.get_backup_candidates()
+        if not candidates:
+            raise RuntimeError("No backup candidates")
+        tree = stage / "hostfs"
+        tree.mkdir()
+        result = Snapshot()
+        paths = {}
+        for container in candidates:
+            try:
+                container.reload()
+                paths[container.id] = roots(self.get_container_volumes(container))
+                if not paths[container.id]:
+                    result.errors.append(f"No volumes: {container.name}")
+            except Exception:
+                paths[container.id] = []
+                result.errors.append(f"Inspection failed: {container.name}")
+        groups = {name: [c.id for c in group]
+                  for name, group in self._group_containers(candidates).items()}
+        by_id = {c.id: c for c in candidates}
+        plans = plan_groups(groups, paths)
+        timeout = max(1, int(os.getenv("COPY_TIMEOUT_SECONDS", "300")))
+        check_space(self.backup_root, [p for values in paths.values() for p in values])
+        for ids in plans:
+            members = [by_id[key] for key in ids]
+            if progress:
+                progress(get_text(lang, "progress_stopping").format(
+                    group=", ".join(c.name for c in members)))
+            self._process_group_backup(job, members, paths, tree, timeout, result)
+            if result.start_failed:
+                result.errors.extend(f"Skipped {by_id[key].name}" for rest in
+                                     plans[plans.index(ids) + 1:] for key in rest)
+                break
+        if not result.copied:
+            raise RuntimeError("No data copied: " + ", ".join(result.issues()))
+        subprocess.run(["tar", "--format=posix", "--numeric-owner", "--acls", "--xattrs",
+                        "-cf", "hostfs.tar", "hostfs"], cwd=stage, check=True, timeout=3600)
+        shutil.rmtree(tree)
+        return stage / "hostfs.tar", result.issues(), len(candidates)
 
-        # Filter if specific container requested
-        if container_id:
-            if not candidates:
-                self._log("No containers found for backup.", "WARNING")
-                shutil.rmtree(temp_dir)
-                self._update_state_file("skipped", 0, 0)
-                if progress_callback:
-                    progress_callback(get_text(lang, "progress_no_containers"))
-                return False
+    def _pack(self, source, kind, partial):
+        prefix = {"full": "Backup", "portainer": "Portainer_Backup"}.get(kind, kind)
+        if partial:
+            prefix = "Partial_" + prefix
+        name = f"{prefix}_{datetime.now():%Y%m%d_%H%M%S}_{uuid4().hex[:8]}.7z"
+        archive = source.parent / name
+        result = self._run_encrypted_7z(str(archive), source.name, cwd=str(source.parent),
+                                        extra_args=["-mmt=2"], timeout=3600)
+        if result.returncode or not archive.stat().st_size:
+            raise RuntimeError("Compression failed")
+        subprocess.run(["7z", "t", str(archive)], input=self.backup_password + "\n",
+                       text=True, capture_output=True, check=True, timeout=3600)
+        source.unlink()
+        dest = Path(self.backup_root) / name
+        archive.replace(dest)
+        return dest
 
-            self._log(f"Starting Backup for {len(candidates)} containers...")
+    def _portainer(self, stage, store):
+        check_space(self.backup_root, [])
+        folder = stage / "portainer"
+        folder.mkdir()
+        path = APIHandler().download_portainer_backup(str(folder))
+        if not path:
+            raise RuntimeError("Portainer download failed")
+        subprocess.run(["tar", "-tf", str(path)], check=True, stdout=subprocess.DEVNULL,
+                       timeout=600)
+        archive = self._pack(Path(path), "portainer", False)
+        size = archive.stat().st_size
+        if not store.publish(archive, "portainer", False):
+            raise RuntimeError("Portainer upload failed")
+        return size
 
-        # Step 1.5: Portainer API Backup (Standalone)
-        # Only run if full backup (no container_id) or if specifically requested?
-        # Let's run it always as it's quick and useful context.
-        if progress_callback:
-            progress_callback(get_text(lang, "progress_backup_portainer"))
+    def _recover(self, job):
+        kind = job.recover(self.client)
+        if kind:
+            self._state(kind, "failed", issues=["Interrupted"])
+            self._notify(kind, "interrupted; recovery completed")
+            if kind == "full":
+                self._send_healthcheck("failure")
 
-        if not self.perform_portainer_backup():
-            msg = "Portainer Backup Failed! Check logs for details."
-            self._log(msg, "ERROR")
-            if progress_callback:
-                progress_callback(f"⚠️ {msg}")
-            # We don't abort the whole backup, but we notify.
-            # return False # Uncomment if Portainer backup is critical for success
-
-        # Step 2: Grouping & Snapshot
-        groups = self._group_containers(candidates)
-        self._log(f"Found {len(groups)} backup groups (Stacks/Standalone).")
-
-        for group_name, containers in groups.items():
-            self._process_group_backup(
-                group_name,
-                containers,
-                backup_tree_root,
-                progress_callback=progress_callback,
-                lang=lang,
-            )
-
-        # Step 3: Compression Phase (Heavy Lifting)
+    def recover_interrupted(self):
         try:
-            master_archive_name = f"Backup_{timestamp}.7z"
-            master_archive_path = os.path.join(self.backup_root, master_archive_name)
+            with Job(self.backup_root) as job:
+                self._recover(job)
+        except BlockingIOError:
+            return
+        except Exception:
+            self._notify("recovery", "failed")
+            self._send_healthcheck("failure")
 
-            # Check if temp dir has content — O(1) via scandir
-            with os.scandir(backup_tree_root) as it:
-                is_empty = not any(it)
-            if is_empty:
-                self._log(
-                    "No data found in staging directory. Aborting backup.", "ERROR"
-                )
-                shutil.rmtree(temp_dir)
-                if progress_callback:
-                    progress_callback(get_text(lang, "progress_no_data"))
-                return False
+    def perform_portainer_backup(self, progress_callback=None, lang="en"):
+        return self._run_job("portainer", None, progress_callback, lang)
 
-            self._log("Compressing Backup Archive (Gentle Mode: -mx=3)...")
-            if progress_callback:
-                progress_callback(get_text(lang, "progress_compressing"))
+    def perform_backup(self, container_id=None, progress_callback=None, lang="en"):
+        kind = f"Container_{container_id}" if container_id else "full"
+        return self._run_job(kind, container_id, progress_callback, lang)
 
-            result_master = self._run_encrypted_7z(
-                master_archive_path,
-                ".",
-                cwd=temp_dir,
-                extra_args=["-mmt=2"],
-                timeout=1800,
-            )
-
-            if result_master.returncode != 0:
-                self._log(f"Compression Error: {result_master.stderr}", "ERROR")
-                self._update_state_file("failed", 0, len(candidates))
-
-                # Send Gotify Notification (Failure)
-                APIHandler().send_gotify_notification(
-                    get_text(lang, "notif_full_error_title"),
-                    get_text(lang, "notif_full_error_msg"),
-                    priority=8,
-                )
-
-                if progress_callback:
-                    progress_callback(
-                        get_text(lang, "progress_compression_failed").format(
-                            error=result_master.stderr
-                        )
-                    )
-                return False
-
-            self._log(f"Backup Archive created: {master_archive_path}")
-
-            # Update State File (Success)
-            archive_size = os.path.getsize(master_archive_path)
-            self._update_state_file("success", archive_size, len(candidates))
-
-            # Step 4: Cloud Sync
-            if progress_callback:
-                progress_callback(get_text(lang, "progress_uploading"))
-            success = self._rclone_sync(master_archive_path)
-
-            if success:
-                # Immediate cleanup for successful upload
-                self._log(
-                    f"Cloud sync successful. Deleting local archive: {master_archive_name}"
-                )
-                if progress_callback:
-                    progress_callback(get_text(lang, "progress_upload_success"))
-
-                # Send Healthcheck Ping
-                self._send_healthcheck("success")
-
-                # Send Gotify Notification
-                APIHandler().send_gotify_notification(
-                    get_text(lang, "notif_full_success_title"),
-                    get_text(lang, "notif_full_success_msg"),
-                )
-
+    def _run_job(self, kind, container_id, progress, lang):
+        try:
+            with Job(self.backup_root) as job:
+                self._recover(job)
                 try:
-                    os.remove(master_archive_path)
-                except OSError as e:
-                    self._log(f"Error deleting local archive: {e}", "WARNING")
+                    return self._execute(job, kind, container_id, progress, lang)
+                except Exception as exc:
+                    reason = str(exc) if type(exc) is RuntimeError else type(exc).__name__
+                    self._notify(kind, "failed", [reason])
+                    if kind == "full":
+                        self._send_healthcheck("failure")
+                    self._state(kind, "failed", issues=[reason])
+                    return False
+        except BlockingIOError:
+            self._notify(kind, "busy")
+            if progress:
+                progress(get_text(lang, "backup_busy"))
+        except Exception:
+            self._notify(kind, "recovery or state write failed")
+            if kind == "full":
+                self._send_healthcheck("failure")
+        return False
+
+    def _execute(self, job, kind, container_id, progress, lang):
+        self._state(kind, "running")
+        self.backup_password = decrypt_value(os.getenv("BACKUP_PASSWORD"))
+        if not self.backup_password:
+            raise RuntimeError("Missing backup password")
+        if kind == "full":
+            self._send_healthcheck("start")
+        store = ArchiveStore(self.backup_root, self._get_rclone_target_path(),
+                             self._run_rclone, self._log)
+        failed = store.retry()
+        if failed:
+            self._notify("pending", "retry failed", failed)
+        stage = job.begin(kind)
+        issues = []
+        count = 0
+        completed = []
+        try:
+            if kind == "portainer":
+                size = self._portainer(stage, store)
             else:
-                if progress_callback:
-                    progress_callback(get_text(lang, "progress_upload_failed"))
-
-            return success
-
+                if kind == "full" and self.portainer_api_configured:
+                    try:
+                        portainer_size = self._portainer(stage, store)
+                    except Exception:
+                        self._state("portainer", "failed")
+                        issues.append("Portainer")
+                        self._notify("portainer", "failed")
+                    else:
+                        self._state("portainer", "success", portainer_size)
+                        completed.append("portainer")
+                source, missing, count = self._snapshot(job, stage, container_id, progress, lang)
+                issues.extend(missing)
+                if progress:
+                    progress(get_text(lang, "progress_compressing"))
+                archive = self._pack(source, kind, bool(issues))
+                size = archive.stat().st_size
+                if not store.publish(archive, kind, bool(issues)):
+                    raise RuntimeError("Upload or verification failed")
         finally:
-            # Step 5: Cleanup Staging
-            if os.path.exists(temp_dir):
-                self._log("Cleaning up staging directory...")
-                shutil.rmtree(temp_dir)
-
-            retention_days = int(os.getenv("RETENTION_DAYS", "7"))
-            self._cleanup_local_backups(retention_days)
-            self._cleanup_remote_backups(retention_days)
-
-    def _cleanup_local_backups(self, retention_days):
-        """Deletes local backups older than retention_days"""
-        self._log(f"Running cleanup (Retention: {retention_days} days)...")
-        now = time.time()
-        cutoff = now - (retention_days * 86400)
-
-        # Performance optimization: use os.scandir() instead of os.listdir() to avoid extra stat() calls
-        with os.scandir(self.backup_root) as it:
-            for entry in it:
-                if entry.is_file() and entry.name.endswith(".7z"):
-                    if entry.stat().st_mtime < cutoff:
-                        self._log(f"Deleting old backup: {entry.name}")
-                        os.remove(entry.path)
+            job.finish()
+        status = "partial" if issues else "success"
+        self._state(kind, status, size, count, issues)
+        self._notify(kind, status, issues)
+        if kind == "full":
+            self._send_healthcheck("failure" if issues else "success")
+        if not issues and not failed:
+            for scope in completed + [kind]:
+                try:
+                    store.prune(scope)
+                except Exception:
+                    self._notify(scope, "retention suspended")
+        return not issues
 
 
 if __name__ == "__main__":
-    engine = BackupEngine()
-    engine.perform_backup()
+    BackupEngine().perform_backup()
