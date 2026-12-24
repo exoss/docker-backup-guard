@@ -16,7 +16,7 @@ from app.security import encrypt_value, decrypt_value, SecretError
 
 # Constants
 ENV_FILE = ".env"
-APP_VERSION = "v1.5.0"
+APP_VERSION = "v2.0.0"
 
 # Module-level tuple to avoid repeated list allocation on every save_env call
 SENSITIVE_KEYS = ("PORTAINER_TOKEN", "GOTIFY_TOKEN", "BACKUP_PASSWORD", "WEB_UI_PASSWORD", "WEB_UI_USERNAME")
@@ -394,6 +394,8 @@ def show_dashboard():
     with tab_dash:
         st.header(get_text(lang, "header_overview"))
         
+        if os.path.exists("/backups/restore_active.json"):
+            st.error(get_text(lang, "restore_blocked"))
         warning = backup_engine.coverage_warning(lang)
         if warning:
             st.warning(warning)

@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54)
 ![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=for-the-badge&logo=Streamlit&logoColor=white)
 ![Rclone](https://img.shields.io/badge/Rclone-333333?style=for-the-badge&logo=rclone&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.5.0-blue?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-v2.0.0-blue?style=for-the-badge)
 
 **Docker Backup Guard** is a robust, user-friendly backup automation tool for Docker containers. It combines a modern web interface with powerful background workers to ensure your data is safe, encrypted, and synced to the cloud.
 
@@ -182,7 +182,7 @@ If you don't have an `rclone.conf` yet:
 
 ## Release channels
 
-Use `ghcr.io/exoss/docker-backup-guard:1.5.0` to pin this release. Stable versions update `latest`. The `edge` tag follows the default branch. Pre-release tags are intended for isolated testing.
+Use `ghcr.io/exoss/docker-backup-guard:2.0.0` to pin this release. Stable versions update `latest`. The `edge` tag follows the default branch. Pre-release tags are intended for isolated testing.
 
 ---
 
@@ -262,3 +262,31 @@ python -m app.recover --cloud --archive Backup_example.7z --password-file /run/s
 ```
 
 Omit `--cloud` for local archives and `--password-file` for an interactive prompt. Set `BACKUP_SOURCE_ID` to a stable, unique machine name before creating mapped archives. See [format limitations](v1.5.0_RELEASE_NOTES.md) and [disaster recovery design](docs/RECOVERY.md).
+
+## Live directory recovery
+
+Start with an offline restore. Test the data in a separate environment. In **Recovery → Live restore plan**, choose whole data directories and download `restore.json`. Include all related databases, files and shared mounts from one consistent recovery point. Use a single outer mapping for nested paths. Individual file mounts require manual replacement.
+
+For example, to replace existing `/srv/demo/db` and `/srv/demo/git`, mount only their dedicated parent in a separate disposable helper. Set `start_order` to Docker container names in dependency order. The helper stops them in reverse order. Remaining users of the selected mounts are included automatically. For a local named volume map to its existing Docker source directory, with its dedicated parent mounted. Remote volume drivers and mount points that cannot be renamed are unsupported.
+
+```json
+{"mounts":{"/opt/db":"/srv/demo/db","/opt/git":"/srv/demo/git"},"start_order":["db","git"]}
+```
+
+Use the same backup directory as the application. Mount a custom recovery directory at the same path and set `RECOVERY_ROOT` if configured. Docker access is privileged. Run only on a trusted host. Keep this access separate from the dashboard.
+
+```sh
+restore_helper() {
+  docker run --rm --network none \
+    -v "$PWD/backups:/backups" -v "$PWD/restore.json:/etc/restore.json:ro" \
+    -v /srv/demo:/targets/srv/demo -v /var/run/docker.sock:/var/run/docker.sock \
+    --entrypoint python docker-backup-guard:local -m app.live "$@"
+}
+restore_helper preview --result "$RESULT_ID"
+# After reviewing all replacements, affected containers and the change sample
+restore_helper apply --result "$RESULT_ID" --confirm "$PLAN_CODE"
+```
+
+Build the local image with `docker build -t docker-backup-guard:local .`. The result ID comes from the recovery directory name. The plan code is the preview's `confirm` field. The preview lists up to 50 metadata differences per target. **Every selected directory is replaced in full**, including files outside the sample. Ensure service healthchecks test real readiness. Without one only running status is checked. Confirm application behavior independently.
+
+The journal in `/backups/restore_active.json` blocks backups during interrupted recovery. After a power loss run `restore_helper resume` with the original configuration. If recovery fails, inspect the journal and retained directories before restarting anything. Completed jobs have a separate report under `/backups/restore_<run>.json`. Keep hidden sibling directories ending in `.old` or `.new` until the application has been independently verified. These contain plaintext. Remove them manually when safe.

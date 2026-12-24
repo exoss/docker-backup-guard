@@ -68,7 +68,8 @@ class Snapshot:
 
 
 class Job:
-    def __init__(self, root):
+    def __init__(self, root, *, rollback=False):
+        self.rollback = rollback
         self.root = Path(root)
         self.path = self.root / "active_job.json"
         self.unresolved = []
@@ -78,7 +79,9 @@ class Job:
         self.lock = (self.root / ".backup.lock").open("a")
         try:
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+            if not self.rollback and (self.root / "restore_active.json").exists():
+                raise RuntimeError("Live recovery pending")
+        except (OSError, RuntimeError):
             self.lock.close()
             raise
         return self

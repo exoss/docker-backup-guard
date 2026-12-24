@@ -90,3 +90,16 @@ def show_recovery(engine, lang):
             st.success(str(reader.export(folder, selection)))
         except Exception:
             st.error(label("failed"))
+
+    if (folder / "restore_map.json").exists() and meta["capture"] == "complete" and not info["name"].startswith("Partial_"):
+        with st.expander(label("live")):
+            st.warning(label("approval"))
+            mounts = [m["source"] for m in meta["mounts"]]
+            selected = st.multiselect(label("choose"), mounts, key="live_" + folder.name)
+            if selected:
+                mapping = {path: st.text_input(path, value=path, key=folder.name + ":" + path)
+                           for path in selected}
+                st.download_button(label("download"),
+                                   json.dumps({"mounts": mapping}, indent=2),
+                                   file_name="restore.json", mime="application/json")
+                st.code("python -m app.live preview --result " + folder.name)

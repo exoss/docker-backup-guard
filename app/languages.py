@@ -1,6 +1,10 @@
 # Dictionary containing translations for English, Turkish, and German
 TRANSLATIONS = {
     "en": {
+        "restore_blocked": "An interrupted live restore needs operator recovery. Use the helper with resume before taking another backup.",
+        "restore_download": "Save restore.json",
+        "restore_approval": "Review all mappings. Run the separate helper with dedicated parent mounts. It replaces entire directories and restarts affected services.",
+        "restore_live": "Live restore plan",
         "restore_export": "Copy selection to a separate directory",
         "restore_path": "File or directory to export",
         "restore_preview": "Preview up to 100 paths",
@@ -196,6 +200,10 @@ TRANSLATIONS = {
     },
     
     "tr": {
+        "restore_blocked": "Kesintiye uğramış canlı kurtarma işlemi var. Yeni yedekten önce yardımcı işlemi resume ile çalıştırın.",
+        "restore_download": "restore.json kaydet",
+        "restore_approval": "Eşleştirmeleri inceleyin. Ayrı yardımcı işlemi yalnızca ilgili üst dizinleri bağlayarak çalıştırın. Seçilen dizinler tamamen değiştirilir ve etkilenen servisler yeniden başlatılır.",
+        "restore_live": "Canlı kurtarma planı",
         "restore_export": "Seçimi ayrı bir dizine kopyala",
         "restore_path": "Dışa aktarılacak dosya veya dizin",
         "restore_preview": "En fazla 100 yolu göster",
@@ -391,6 +399,10 @@ TRANSLATIONS = {
     },
 
     "de": {
+        "restore_blocked": "Unterbrochene Wiederherstellung. Vor der nächsten Sicherung das Hilfsprogramm mit resume starten.",
+        "restore_download": "restore.json speichern",
+        "restore_approval": "Zuordnungen prüfen. Separates Hilfsprogramm mit passenden übergeordneten Ordnern starten. Ganze Ordner werden ersetzt und betroffene Dienste neu gestartet.",
+        "restore_live": "Plan für Live-Wiederherstellung",
         "restore_export": "Auswahl in eigenen Ordner kopieren",
         "restore_path": "Datei oder Ordner exportieren",
         "restore_preview": "Bis zu 100 Pfade anzeigen",
