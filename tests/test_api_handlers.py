@@ -89,3 +89,13 @@ class TestAPIHandlers(unittest.TestCase):
         handler.session.get.side_effect = OSError(handler.healthcheck_url)
         handler.send_healthcheck_ping()
         self.assertNotIn(handler.healthcheck_url, str(log.call_args))
+
+    @patch("app.api_handlers.APIHandler._get_session")
+    def test_connection_tests_use_current_checkbox(self, session):
+        from app.api_handlers import APIHandler
+        for verify in (True, False):
+            with patch("app.api_handlers.get_env_bool", return_value=not verify):
+                APIHandler.test_portainer_connection("https://example.invalid", "sample", verify_ssl=verify)
+                APIHandler.test_gotify_connection("https://example.invalid", "sample", verify_ssl=verify)
+                self.assertIs(session.return_value.get.call_args.kwargs["verify"], verify)
+                self.assertIs(session.return_value.post.call_args.kwargs["verify"], verify)

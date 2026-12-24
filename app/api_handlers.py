@@ -173,13 +173,14 @@ class APIHandler:
             return None
 
     @classmethod
-    def test_portainer_connection(cls, url, token):
+    def test_portainer_connection(cls, url, token, *, verify_ssl=None):
         """Tests connectivity to Portainer API using provided credentials."""
         if not url or not token:
             return None
 
         headers = {"X-API-Key": token}
-        verify_ssl = get_env_bool("VERIFY_SSL", True)
+        if verify_ssl is None:
+            verify_ssl = get_env_bool("VERIFY_SSL", True)
         session = cls._get_session()
         try:
             # Ensure URL doesn't end with slash
@@ -203,7 +204,7 @@ class APIHandler:
             return None
 
     @classmethod
-    def test_gotify_connection(cls, url, token):
+    def test_gotify_connection(cls, url, token, *, verify_ssl=None):
         """Tests connectivity to Gotify API using provided credentials."""
         if not url or not token:
             return False
@@ -212,7 +213,8 @@ class APIHandler:
             # Send a test message
             api_url = urllib.parse.urljoin(url.rstrip("/") + "/", "message")
             headers = {"X-Gotify-Key": token}
-            verify_ssl = get_env_bool("VERIFY_SSL", True)
+            if verify_ssl is None:
+                verify_ssl = get_env_bool("VERIFY_SSL", True)
             payload = {
                 "title": "Test Notification",
                 "message": "This is a test message from Docker Backup Guard.",

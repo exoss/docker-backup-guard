@@ -172,10 +172,16 @@ def show_setup_wizard():
         with col4:
             gotify_token = st.text_input(get_text(lang, "label_gotify_token"), type="password")
 
+        verify_ssl = st.checkbox(
+            get_text(lang, "label_verify_ssl"),
+            value=get_env_bool("VERIFY_SSL", True),
+            help=get_text(lang, "help_verify_ssl"),
+        )
+
         if st.form_submit_button(get_text(lang, "btn_test_gotify")):
             if gotify_url and gotify_token:
                 with st.spinner(get_text(lang, "status_test_running")):
-                    res = api_handlers.APIHandler.test_gotify_connection(gotify_url, gotify_token)
+                    res = api_handlers.APIHandler.test_gotify_connection(gotify_url, gotify_token, verify_ssl=verify_ssl)
                     if res:
                         st.success(get_text(lang, "status_test_success"))
                     else:
@@ -189,7 +195,7 @@ def show_setup_wizard():
         with col5:
             backup_pass = st.text_input(get_text(lang, "label_backup_pass"), type="password", help=get_text(lang, "help_backup_pass"))
         with col6:
-            retention = st.number_input(get_text(lang, "label_retention"), min_value=1, value=7, help=get_text(lang, "help_retention"))
+            retention = st.number_input(get_text(lang, "label_retention"), min_value=0, value=7, help=get_text(lang, "help_retention"))
         
         col7, col8 = st.columns(2)
         with col7:
@@ -197,12 +203,6 @@ def show_setup_wizard():
         with col8:
             healthcheck_url = st.text_input(get_text(lang, "label_healthcheck"), placeholder="https://hc-ping.com/...")
 
-        verify_ssl = st.checkbox(
-            get_text(lang, "label_verify_ssl"),
-            value=get_env_bool("VERIFY_SSL", True),
-            help=get_text(lang, "help_verify_ssl"),
-        )
-        
         col_h1, col_h2 = st.columns(2)
         with col_h1:
             heartbeat_url = st.text_input(get_text(lang, "label_heartbeat_url"), placeholder="https://uptime.kuma/api/push/...", help=get_text(lang, "help_heartbeat_url"))
@@ -274,7 +274,7 @@ def show_setup_wizard():
         if test_conn:
             if portainer_url and portainer_token:
                 with st.spinner("Testing connection..."):
-                    result = api_handlers.APIHandler.test_portainer_connection(portainer_url, portainer_token)
+                    result = api_handlers.APIHandler.test_portainer_connection(portainer_url, portainer_token, verify_ssl=verify_ssl)
                     if result:
                         st.success(get_text(lang, "status_test_success"))
                     else:
@@ -507,9 +507,10 @@ def show_dashboard():
                         help=get_text(lang, "help_backup_pass"),
                     )
                 new_retention = st.number_input(
-                    "Retention (Days)",
+                    get_text(lang, "label_retention"),
                     value=int(os.getenv("RETENTION_DAYS", "7")),
-                    min_value=1,
+                    min_value=0,
+                    help=get_text(lang, "help_retention"),
                     disabled=disabled,
                 )
             with col_sec2:
@@ -578,7 +579,7 @@ def show_dashboard():
             if test_conn:
                 if new_portainer_url and new_portainer_token:
                     with st.spinner(get_text(lang, "status_test_running")):
-                        res = api_handlers.APIHandler.test_portainer_connection(new_portainer_url, new_portainer_token)
+                        res = api_handlers.APIHandler.test_portainer_connection(new_portainer_url, new_portainer_token, verify_ssl=new_verify_ssl)
                         if res:
                             st.success(get_text(lang, "status_test_success"))
                         else:
@@ -589,7 +590,7 @@ def show_dashboard():
             if test_gotify:
                 if new_gotify_url and new_gotify_token:
                     with st.spinner(get_text(lang, "status_test_running")):
-                        res = api_handlers.APIHandler.test_gotify_connection(new_gotify_url, new_gotify_token)
+                        res = api_handlers.APIHandler.test_gotify_connection(new_gotify_url, new_gotify_token, verify_ssl=new_verify_ssl)
                         if res:
                             st.success(get_text(lang, "status_test_success"))
                         else:
