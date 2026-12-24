@@ -1,5 +1,6 @@
 #!/bin/bash
 set -eu
+umask 077
 
 rm -f /tmp/backup-guard-scheduler.alive
 python3 -m app.scheduler_service &

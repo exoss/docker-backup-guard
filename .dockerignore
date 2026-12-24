@@ -5,3 +5,7 @@
 !app/
 app/**
 !app/*.py
+
+!.streamlit/
+.streamlit/*
+!.streamlit/config.toml

@@ -10,3 +10,6 @@ config/rclone/rclone.conf
 .trae/rules/restorecontainerrules.md
 test_dir/
 logs/
+keys/
+config/guard/
+.streamlit/secrets.toml
