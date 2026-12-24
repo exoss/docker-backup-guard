@@ -81,6 +81,11 @@ class TestWorkflow(unittest.TestCase):
         self.assertFalse(os.path.lexists(folder / "localtime"))
         self.assertEqual((folder / "document").read_text(), "kept")
 
+    def test_missing_source_stops_before_downtime(self):
+        self.engine.get_container_volumes.return_value = [str(self.root / "not-mounted")]
+        self.failure()
+        self.c.stop.assert_not_called()
+
     def test_bad_key(self):
         with patch.dict(os.environ, BACKUP_PASSWORD="ENC(invalid)"), patch("app.security._get_key", side_effect=ValueError):
             self.failure()

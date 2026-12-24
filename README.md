@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54)
 ![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=for-the-badge&logo=Streamlit&logoColor=white)
 ![Rclone](https://img.shields.io/badge/Rclone-333333?style=for-the-badge&logo=rclone&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.4.0-blue?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-v1.4.0--rc.2-blue?style=for-the-badge)
 
 **Docker Backup Guard** is a robust, user-friendly backup automation tool for Docker containers. It combines a modern web interface with powerful background workers to ensure your data is safe, encrypted, and synced to the cloud.
 
@@ -22,9 +22,9 @@ Designed for **Raspberry Pi** and Linux servers, it supports both **Volume/Bind 
 ### 🖥️ Modern Web UI
 *   **Dashboard:** View system status, last backup stats, and protected container list.
 *   **Settings Editor:** Configure schedules, retention policies, and cloud settings directly from the browser.
-*   **Rclone Config Editor:** Edit your `rclone.conf` file directly within the app (supports directory detection fixes).
+*   **Rclone Config Editor:** Replace the rclone configuration without displaying the stored file.
 *   **Action Center:** Manually trigger backups for specific containers or run a full system backup.
-*   **Logs & Monitoring:** View real-time system logs and clear them with a single click.
+*   **Logs & Monitoring:** Read recent system logs.
 *   **Multilingual:** Fully localized in **English**, **Türkçe**, and **Deutsch**.
 
 ### 🤖 Automation & Security
@@ -37,84 +37,43 @@ Designed for **Raspberry Pi** and Linux servers, it supports both **Volume/Bind 
 
 ## 🛠️ Installation
 
-### 1. Prepare your environment
-Create a directory for the project:
-```bash
-mkdir -p docker-backup-guard/backups
-mkdir -p docker-backup-guard/logs
-touch docker-backup-guard/rclone.conf
-cd docker-backup-guard
+### New installations
+
+Run these commands from the checked-out release. Keep the supplied Compose file and `deploy/docker-proxy.cfg` together.
+
+```sh
+umask 077
+mkdir -p config/guard keys backups logs
+docker compose build
+docker compose run --rm --no-deps docker-backup-guard python -m app.access
 ```
 
-### 2. Docker Compose
-Create a `docker-compose.yml` file:
+1. Keep the printed code private. It expires in 15 minutes. Rerun the command to replace it.
+2. Add read-only source mounts in `docker-compose.yml` for every selected container. For example, map `/srv/git:/hostfs/srv/git:ro`. For a named volume, mount its actual Docker data directory at the same path inside the container. The default configuration grants no access to host backup sources.
+3. Run `docker compose up -d` and open `http://127.0.0.1:8501` on the host. For remote use, tunnel the local port over SSH or configure a TLS reverse proxy. Keep the Docker control network private.
+4. Enter the code, choose a web password of at least 12 characters and save your backup password separately. Configure the remote and optional monitoring services. Use final service URLs. Redirects are rejected.
+5. Check the first backup and restore a sample before enabling scheduled backups.
 
-```yaml
-version: '3.8'
+### Upgrading from an earlier release
 
-services:
-  backup-guard:
-    image: ghcr.io/exoss/docker-backup-guard:latest # Or build locally
-    container_name: docker-backup-guard
-    restart: unless-stopped
-    ports:
-      - "8501:8501"
-    volumes:
-      # Application State & Config
-      - ./app/.env:/app/.env                 # Stores configuration
-      - ./backups:/backups                   # Local backup storage
-      - ./logs:/app/logs                     # Logs
-      
-      # Rclone Configuration (IMPORTANT: Do NOT use :ro if you want to edit via UI)
-      - ./rclone.conf:/app/rclone.conf
-      
-      # Docker Socket (Required to control containers)
-      # - /var/run/docker.sock:/var/run/docker.sock # (Insecure, see below for Socket Proxy)
-      
-      # Host Filesystem Access (Required to read volumes)
-      - /:/hostfs:ro
-      - /var/lib/docker/volumes:/var/lib/docker/volumes:ro
-    environment:
-      - TZ=Europe/Berlin
-      - DOCKER_HOST=tcp://socket-proxy:2375 # Use Socket Proxy
-    depends_on:
-      - socket-proxy
-    networks:
-      - backup-net
+Stop the old project after its backup completes. Keep a protected copy of its configuration and keys. Prepare the new directories as above. Before the first start, migrate the following files with mode `0600`. Use the original paths from your previous mounts.
 
-  # Secure Docker Socket Proxy
-  socket-proxy:
-    image: tecnativa/docker-socket-proxy
-    container_name: docker-socket-proxy
-    restart: unless-stopped
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    environment:
-      - CONTAINERS=1 # Allow listing
-      - POST=1       # Allow start/stop
-      - IMAGES=1     # Allow image inspection
-    networks:
-      - backup-net
+| Previous file | New host path |
+| --- | --- |
+| `.env` or `.env/config.env` | `config/guard/config.env` |
+| `config/rclone/rclone.conf` | `config/guard/rclone.conf` |
+| `backups/secret.key` | `keys/secret.key` |
 
-networks:
-  backup-net:
-    driver: bridge
-```
+Keep the original encryption key. Once migration and a test recovery are verified, remove the old copy from the backup directory. Use one setting per line. Configuration variables are read literally without interpolation. Recreate your source mounts explicitly and verify that the remote name and destination match the previous configuration. The rclone path is fixed.
 
-### 3. Start the Container
-```bash
-docker-compose up -d
-```
+If the backup password is missing, restore the original value first. For an existing configuration with missing or short web credentials, run `docker compose run --rm --no-deps docker-backup-guard python -m app.settings` locally. Restart the service after external edits. Saved secrets are hidden. Empty secret fields preserve their values. To remove an integration, clear its URL and token in the configuration file while stopped.
 
-### 4. Initial Setup
-1.  Open your browser and navigate to `http://YOUR_SERVER_IP:8501`.
-2.  You will be greeted by the **Setup Wizard**.
-3.  Enter your **Portainer URL & Token** (if using Portainer).
-4.  Set a **Backup Password** (used for encryption).
-5.  Configure **Rclone** (paste your config content directly in the UI).
-6.  Save & Restart.
+### Dependency maintenance
+
+The Docker build installs the Python 3.12 lock with hashes. Update `requirements.in`, run `uv pip compile --python-version 3.12 --generate-hashes --no-header --only-binary=:all: -o requirements.txt requirements.in`, and test both architectures before publishing. Pillow 13.0.0 is still covered by [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9). Review the advisory before promoting this candidate.
 
 ---
+
 
 ## ⚙️ Configuration
 
@@ -130,7 +89,7 @@ services:
 ```
 
 ### Environment Variables
-The application manages these automatically via the UI, but you can manually edit `.env/config.env`:
+The application manages these automatically via the UI, but you can manually edit `config/guard/config.env`:
 
 | Variable | Description | Default |
 | :--- | :--- | :--- |
@@ -149,8 +108,7 @@ The application manages these automatically via the UI, but you can manually edi
 | `TZ` | Timezone for scheduler | `Europe/Berlin` |
 | `LANGUAGE` | UI language: `en`, `tr`, or `de` | `en` |
 | `WEB_UI_USERNAME` | Web dashboard login username | `admin` |
-| `WEB_UI_PASSWORD` | Web dashboard login password | `admin` |
-| `RCLONE_CONFIG_PATH` | Path to rclone configuration file | `/app/rclone.conf` |
+| `WEB_UI_PASSWORD` | Web dashboard login password | Required at setup |
 | `RCLONE_REMOTE_NAME` | Name of the remote in `rclone.conf` | `remote` |
 | `RCLONE_DESTINATION` | Cloud destination path for backups | `backups` |
 
@@ -161,13 +119,12 @@ If you don't have an `rclone.conf` yet:
 1.  **Use the UI:** The Settings tab includes an editor where you can paste a config generated on another machine (Windows/Mac).
 2.  **Generate Locally:** Run `rclone config` on your PC, follow the steps for Google Drive/S3/Dropbox, and copy the output to the Web UI.
 
-**Note:** If you see a "Permission denied" error when saving Rclone config in the UI, ensure your `docker-compose.yml` does **not** have `:ro` (read-only) on the `rclone.conf` volume mount.
 
 ---
 
 ## 🛡️ Security
-*   **Web UI Access:** Protected by a login screen (default credentials set during setup).
-*   **Encryption:** Sensitive environment variables (Tokens, Passwords) are encrypted at rest using `Fernet` (symmetric encryption).
+*   **Web UI Access:** Sessions expire after 30 minutes idle or eight hours total. Five failed attempts in five minutes pause verification for the current UI process until the oldest failure expires.
+*   **Encryption:** The UI hashes new web passwords and encrypts backup passwords, tokens and monitor URLs with Fernet. Keep the rclone file private.
 *   **Backup Encryption:** Archives are encrypted with AES-256. You **must** remember your backup password to restore data!
 *   **TLS Verification:** Certificate verification defaults to enabled for Portainer, Gotify, heartbeat and backup healthchecks. Existing explicit settings are preserved.
 
@@ -175,14 +132,12 @@ If you don't have an `rclone.conf` yet:
 
 ## 📜 Logs & Troubleshooting
 *   Logs are viewable in the **Logs** tab of the dashboard.
-*   You can clear logs using the **"Clear Logs"** button to free up space.
-*   Common Issue: *Rclone config path is a directory*. The app automatically detects this Docker misconfiguration and writes to `rclone.conf` inside that directory.
 
 ---
 
 ## Release channels
 
-Use `ghcr.io/exoss/docker-backup-guard:1.4.0` to pin this release. Stable versions update `latest`. The `edge` tag follows the default branch. Pre-release tags are intended for isolated testing.
+Build this candidate locally from its tag. Stable versions update `latest`. The `edge` tag follows the default branch. Pre-release tags are intended for isolated testing.
 
 ---
 
@@ -221,9 +176,9 @@ Set the following options in the environment or config file. Restart the service
 | `MIN_KEEP_BACKUPS` | 2 | Minimum verified copies per scope, at least one |
 | `MIN_FREE_MB` | 512 | Free space reserve in MiB beyond the estimated three copies of source data |
 
-Persist `/backups` across restarts. It contains `secret.key`, the job journal, the upload index and pending archives. Keep the backup password and a protected key copy off the server. Losing the key prevents reading encrypted settings. Restore the original key before retrying.
+Persist `/backups` across restarts. Keep `keys/secret.key` separately. The backup directory contains the job journal, the upload index and pending archives. Keep the backup password and a protected key copy off the server. Losing the key prevents reading encrypted settings. Restore the original key before retrying.
 
-A full run includes stopped labeled containers, groups overlapping mounts, stops active members, copies data and restarts services before compression. Previously stopped members stay stopped. A symlink anywhere in the mount source path is reported as incomplete. Symlinks inside copied directories are preserved. New filesystem archives contain `hostfs.tar` inside encrypted 7z. The engine tests the archive and compares remote size and hashes. Without a common hash, verification downloads the object again. Budget for extra bandwidth and temporary disk use.
+A full run includes stopped labeled containers, groups overlapping mounts, stops active members, copies data and restarts services before compression. Previously stopped members stay stopped. A symlink anywhere in the mount source path is reported as incomplete. Tar archives retain links inside the archive tree. Excluded external links produce a partial backup. New filesystem archives contain `hostfs.tar` inside encrypted 7z. The engine tests the archive and compares remote size and hashes. Without a common hash, verification downloads the object again. Budget for extra bandwidth and temporary disk use.
 
 Failed uploads stay local for retry on the next run. Keep the same rclone destination until pending uploads finish. A missing pending file or changed target suspends automatic expiry. Investigate the archive index and preserve all remaining copies before manual reconciliation. Monitor free space and investigate persistent failures. Only verified uploads release their local copy. Expiry applies to indexed, complete remote backups separately for full runs, individual container IDs and Portainer. Partial and legacy archives require manual review. A partial backup never triggers expiry. Only full runs signal monitor success. If notification delivery fails, other failed jobs can also signal monitor failure.
 

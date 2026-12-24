@@ -3,35 +3,30 @@ import streamlit as st
 import os
 import time
 import json
-import secrets
 import collections
 import re
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 from app.config import get_env_bool
-from app import engine
+from app import access, engine, settings
 from app import api_handlers
 from app.languages import get_text
-from app.security import encrypt_value, decrypt_value, SecretError
+from app.security import atomic_write, decrypt_value, SecretError
 
 # Constants
 ENV_FILE = ".env"
-APP_VERSION = "v1.4.0"
-
-# Module-level tuple to avoid repeated list allocation on every save_env call
-SENSITIVE_KEYS = ("PORTAINER_TOKEN", "GOTIFY_TOKEN", "BACKUP_PASSWORD", "WEB_UI_PASSWORD", "WEB_UI_USERNAME")
+APP_VERSION = "v1.4.0-rc.2"
 
 
-@st.cache_data
-def _cached_load_dotenv(mtime, path):
-    load_dotenv(dotenv_path=path, override=True)
-
-def load_env_cached():
+def load_config():
+    # Always reload before authorizing a rerun, including after password rotation.
     path = get_env_path()
-    try:
-        mtime = os.stat(path).st_mtime
-    except FileNotFoundError:
-        mtime = 0
-    _cached_load_dotenv(mtime, path)
+    values = dotenv_values(path, interpolate=False)
+    if os.path.isdir(ENV_FILE):
+        # The mounted file is authoritative. Removed credentials must not linger.
+        for key in ("WEB_UI_USERNAME", "WEB_UI_PASSWORD", "BACKUP_PASSWORD"):
+            if key not in values:
+                os.environ.pop(key, None)
+    os.environ.update({key: value or "" for key, value in values.items()})
 
 
 def get_env_path():
@@ -42,93 +37,50 @@ def get_env_path():
     return ENV_FILE
 
 def save_env(updates):
-    """Updates the .env file with the given dictionary, preserving existing keys."""
-    target_file = get_env_path()
-    current_env = {}
-    
-    # 1. Read existing
     try:
-        with open(target_file, "r") as f:
-            for line in f:
-                line = line.strip()
-                if line and "=" in line and not line.startswith("#"):
-                    key, value = line.split("=", 1)
-                    current_env[key] = value
-    except Exception:
-        pass
-
-    # 2. Update with new values
-    current_env.update(updates)
-    
-    # 3. Encrypt Sensitive Keys
-    for key in SENSITIVE_KEYS:
-        if key in current_env:
-            val = current_env[key]
-            # Skip encrypt_value if already encrypted — avoids redundant function call
-            if val and not val.startswith("ENC("):
-                current_env[key] = encrypt_value(val)
-
-    try:
-        with open(target_file, "w") as f:
-            for key, value in current_env.items():
-                f.write(f"{key}={value}\n")
-            f.flush()
-            os.fsync(f.fileno())
-        
-        # Force reload env to update python environment immediately
-        load_dotenv(dotenv_path=target_file, override=True)
+        settings.update_file(get_env_path(), updates)
+        load_config()
         return True
-    except Exception as e:
-        st.error(f"Error saving settings: {e}")
+    except (OSError, ValueError, SecretError):
+        st.error(get_text(os.getenv("LANGUAGE", "en"), "config_error"))
         return False
+
 
 def check_password():
-    """Checks if the user is logged in."""
-    if st.session_state.get("password_correct", False):
+    user, stored = access.current_credentials()
+    identity = access.fingerprint(user, stored)
+    if access.session_valid(st.session_state, identity):
         return True
-
-    # If no credentials set in env (first run or not setup), allow through to Setup
-    # But Setup handles its own state. 
-    # If .env exists but no WEB_UI credentials, default to admin/admin or force setup?
-    # Let's check env first.
-    env_user = decrypt_value(os.getenv("WEB_UI_USERNAME"))
-    env_pass = decrypt_value(os.getenv("WEB_UI_PASSWORD"))
-
-    if not env_user or not env_pass:
-        return False
-
-    def password_entered():
-        """Checks whether a password entered by the user is correct."""
-        user = st.session_state.get("username", "")
-        password = st.session_state.get("password", "")
-        
-        if secrets.compare_digest(user, env_user) and secrets.compare_digest(password, env_pass):
-            st.session_state["password_correct"] = True
-            # Safe delete
-            if "password" in st.session_state: del st.session_state["password"]
-            if "username" in st.session_state: del st.session_state["username"]
-        else:
-            st.session_state["password_correct"] = False
-
-    # Language for Login Screen (Try to detect or default)
     lang = os.getenv("LANGUAGE", "en")
-
-    st.set_page_config(page_title="Docker Backup Guard - Login", page_icon="🔒", layout="centered")
-    
+    st.set_page_config(page_title="Docker Backup Guard", page_icon="🔒", layout="centered")
     st.title(get_text(lang, "header_login"))
-    
-    st.text_input(get_text(lang, "label_username"), key="username")
-    st.text_input(get_text(lang, "label_password"), type="password", on_change=password_entered, key="password")
-    
-    if st.button(get_text(lang, "btn_login")):
-        password_entered()
-        if st.session_state.get("password_correct", False):
-            st.rerun()
-
-    if "password_correct" in st.session_state and not st.session_state["password_correct"]:
-        st.error(get_text(lang, "error_login_failed"))
-    
+    with st.form("login", clear_on_submit=True):
+        name = st.text_input(get_text(lang, "label_username"))
+        password = st.text_input(get_text(lang, "label_password"), type="password")
+        if st.form_submit_button(get_text(lang, "btn_login")):
+            if access.allowed(lambda: access.matches(name, password, user, stored)):
+                now = time.monotonic()
+                st.session_state.update(identity=identity, issued=now, active=now)
+                st.rerun()
+            st.error(get_text(lang, "error_login_failed"))
     return False
+
+
+def setup_authorized(lang):
+    current = access.ticket()
+    if current and st.session_state.get("setup_ticket") == current:
+        return True
+    st.info(get_text(lang, "setup_code_help"))
+    st.code("docker compose run --rm --no-deps docker-backup-guard python -m app.access")
+    with st.form("authorize", clear_on_submit=True):
+        code = st.text_input(get_text(lang, "setup_code"), type="password")
+        if st.form_submit_button(get_text(lang, "btn_login")):
+            if current and access.allowed(lambda: access.fingerprint(code.strip()) == current):
+                st.session_state["setup_ticket"] = current
+                st.rerun()
+            st.error(get_text(lang, "error_login_failed"))
+    return False
+
 
 def show_setup_wizard():
     """Displays the initial setup wizard."""
@@ -201,11 +153,11 @@ def show_setup_wizard():
         with col7:
             tz = st.text_input(get_text(lang, "label_timezone"), value="Europe/Berlin")
         with col8:
-            healthcheck_url = st.text_input(get_text(lang, "label_healthcheck"), placeholder="https://hc-ping.com/...")
+            healthcheck_url = st.text_input(get_text(lang, "label_healthcheck"), type="password", placeholder="https://hc-ping.com/...")
 
         col_h1, col_h2 = st.columns(2)
         with col_h1:
-            heartbeat_url = st.text_input(get_text(lang, "label_heartbeat_url"), placeholder="https://uptime.kuma/api/push/...", help=get_text(lang, "help_heartbeat_url"))
+            heartbeat_url = st.text_input(get_text(lang, "label_heartbeat_url"), type="password", placeholder="https://uptime.kuma/api/push/...", help=get_text(lang, "help_heartbeat_url"))
         with col_h2:
             heartbeat_interval = st.number_input(get_text(lang, "label_heartbeat_interval"), min_value=0, value=0, help=get_text(lang, "help_heartbeat_interval"))
 
@@ -220,33 +172,10 @@ def show_setup_wizard():
         st.markdown("---")
         st.subheader(get_text(lang, "subheader_rclone"))
         col9, col10 = st.columns(2)
-        
-        with col9:
-            rclone_path = st.text_input(get_text(lang, "label_rclone_path"), value="/app/rclone.conf", help=get_text(lang, "help_rclone_path"))
-
-        # Read existing rclone.conf if available to auto-fill remote name
-        existing_conf = ""
         default_remote_name = "remote"
-        
-        # Check if rclone_path is a directory (Docker mount fix)
-        read_rclone_path = rclone_path
-        if os.path.isdir(read_rclone_path):
-            read_rclone_path = os.path.join(read_rclone_path, "rclone.conf")
-
-        if os.path.exists(read_rclone_path) and os.path.isfile(read_rclone_path):
-            try:
-                with open(read_rclone_path, "r") as f:
-                    existing_conf = f.read()
-                
-                # Auto-detect remote name from existing config
-                match = re.search(r"^\[(.*?)\]", existing_conf, re.MULTILINE)
-                if match:
-                    default_remote_name = match.group(1)
-            except Exception:
-                pass
-
-        with col10:
+        with col9:
             rclone_remote = st.text_input(get_text(lang, "label_rclone_remote"), value=default_remote_name, help=get_text(lang, "help_rclone_remote"))
+        with col10:
             rclone_dest = st.text_input(get_text(lang, "label_rclone_dest"), value="backups", help=get_text(lang, "help_rclone_dest"))
 
         # Rclone Config Content Editor
@@ -258,7 +187,7 @@ def show_setup_wizard():
 
         rclone_content = st.text_area(
             get_text(lang, "label_rclone_content"), 
-            value=existing_conf, 
+            value="",
             height=200
         )
 
@@ -284,24 +213,11 @@ def show_setup_wizard():
 
         if submitted:
             # Basic validation
-            if not backup_pass:
-                st.error(get_text(lang, "error_missing_fields"))
+            if not backup_pass.strip() or not web_user.strip() or not access.valid_password(web_pass):
+                st.error(get_text(lang, "config_error"))
             else:
-                # Handle directory case for rclone_path (common Docker issue)
-                real_rclone_path = rclone_path
-                if os.path.isdir(rclone_path):
-                    real_rclone_path = os.path.join(rclone_path, "rclone.conf")
-                    st.warning(get_text(lang, "warning_rclone_isdir").format(path=rclone_path, new_path=real_rclone_path))
-
-                # Save rclone content if provided
                 if rclone_content.strip():
-                    try:
-                        # Ensure directory exists
-                        os.makedirs(os.path.dirname(real_rclone_path), exist_ok=True)
-                        with open(real_rclone_path, "w") as f:
-                            f.write(rclone_content)
-                    except Exception as e:
-                        st.error(f"Error saving rclone.conf: {e}")
+                    atomic_write(settings.RCLONE, rclone_content)
 
                 # Smart Remote Name Detection
                 final_remote_name = rclone_remote
@@ -313,9 +229,6 @@ def show_setup_wizard():
                         if rclone_remote.strip() == "remote" or not rclone_remote.strip():
                             final_remote_name = detected_name
 
-                # Generate random salt for encryption
-                random_salt = secrets.token_hex(16)
-                
                 env_data = {
                     "LANGUAGE": lang,
                     "PORTAINER_URL": portainer_url if portainer_url else "",
@@ -323,14 +236,12 @@ def show_setup_wizard():
                     "GOTIFY_URL": gotify_url,
                     "GOTIFY_TOKEN": gotify_token,
                     "BACKUP_PASSWORD": backup_pass,
-                    "ENCRYPTION_SALT": random_salt,
                     "RETENTION_DAYS": retention,
                     "TZ": tz,
                     "HEALTHCHECK_URL": healthcheck_url,
                     "VERIFY_SSL": "true" if verify_ssl else "false",
                     "HEARTBEAT_URL": heartbeat_url,
                     "HEARTBEAT_INTERVAL": heartbeat_interval,
-                    "RCLONE_CONFIG_PATH": real_rclone_path,
                     "RCLONE_REMOTE_NAME": final_remote_name,
                     "RCLONE_DESTINATION": rclone_dest,
                     "WEB_UI_USERNAME": web_user,
@@ -338,14 +249,14 @@ def show_setup_wizard():
                 }
                 
                 if save_env(env_data):
+                    access.TICKET.unlink(missing_ok=True)
+                    st.session_state.clear()
                     st.success(get_text(lang, "success_setup"))
                     time.sleep(2)
                     st.rerun()
 
 def show_dashboard():
     """Displays the main control panel with tabs."""
-    # Load env to get language
-    load_env_cached()
     lang = os.getenv("LANGUAGE", "en")
     
     st.set_page_config(page_title=get_text(lang, "page_title_dashboard"), page_icon="📦", layout="wide")
@@ -356,7 +267,7 @@ def show_dashboard():
     
     # Logout Button
     if st.sidebar.button(get_text(lang, "btn_logout")):
-        st.session_state["password_correct"] = False
+        st.session_state.clear()
         st.rerun()
 
     st.title(get_text(lang, "header_dashboard"))
@@ -463,17 +374,8 @@ def show_dashboard():
         st.toggle(get_text(lang, "toggle_edit"), value=st.session_state.settings_edit_mode, on_change=toggle_edit)
         
         disabled = not st.session_state.settings_edit_mode
-        if "show_backup_password" not in st.session_state:
-            st.session_state.show_backup_password = False
-
-        st.toggle(
-            get_text(lang, "toggle_show_backup_password"),
-            key="show_backup_password",
-            disabled=disabled,
-            help=get_text(lang, "help_show_backup_password"),
-        )
-        
-        with st.form("settings_editor"):
+        st.info(get_text(lang, "blank_keeps"))
+        with st.form("settings_editor", clear_on_submit=True):
             # Language Selection
             lang_options = {"English": "en", "Türkçe": "tr", "Deutsch": "de"}
             current_lang_code = os.getenv("LANGUAGE", "en")
@@ -490,22 +392,8 @@ def show_dashboard():
             st.subheader(get_text(lang, "subheader_security"))
             col_sec1, col_sec2 = st.columns(2)
             with col_sec1:
-                backup_pass_display = decrypt_value(os.getenv("BACKUP_PASSWORD", ""))
-                if st.session_state.show_backup_password:
-                    new_backup_password = st.text_input(
-                        get_text(lang, "label_backup_pass"),
-                        value=backup_pass_display,
-                        disabled=disabled,
-                        help=get_text(lang, "help_backup_pass"),
-                    )
-                else:
-                    new_backup_password = st.text_input(
-                        get_text(lang, "label_backup_pass"),
-                        value=backup_pass_display,
-                        type="password",
-                        disabled=disabled,
-                        help=get_text(lang, "help_backup_pass"),
-                    )
+                new_backup_password = st.text_input(get_text(lang, "label_backup_pass"),
+                                                     type="password", disabled=disabled)
                 new_retention = st.number_input(
                     get_text(lang, "label_retention"),
                     value=int(os.getenv("RETENTION_DAYS", "7")),
@@ -517,7 +405,7 @@ def show_dashboard():
                 new_tz = st.text_input("Timezone", value=os.getenv("TZ", "Europe/Berlin"), disabled=disabled)
                 new_healthcheck_url = st.text_input(
                     get_text(lang, "label_healthcheck"),
-                    value=os.getenv("HEALTHCHECK_URL", ""),
+                    type="password",
                     disabled=disabled,
                 )
                 new_verify_ssl = st.checkbox(
@@ -544,16 +432,12 @@ def show_dashboard():
                 new_portainer_url = st.text_input("Portainer URL", value=os.getenv("PORTAINER_URL", ""), disabled=disabled)
                 new_gotify_url = st.text_input("Gotify URL", value=os.getenv("GOTIFY_URL", ""), disabled=disabled)
             with col_s2:
-                # Decrypt values for display
-                p_token_display = decrypt_value(os.getenv("PORTAINER_TOKEN", ""))
-                g_token_display = decrypt_value(os.getenv("GOTIFY_TOKEN", ""))
-                
-                new_portainer_token = st.text_input("Portainer Token", value=p_token_display, type="password", disabled=disabled)
-                new_gotify_token = st.text_input("Gotify Token", value=g_token_display, type="password", disabled=disabled)
+                new_portainer_token = st.text_input("Portainer Token", type="password", disabled=disabled)
+                new_gotify_token = st.text_input("Gotify Token", type="password", disabled=disabled)
             
             col_hb1, col_hb2 = st.columns(2)
             with col_hb1:
-                 new_heartbeat_url = st.text_input(get_text(lang, "label_heartbeat_url"), value=os.getenv("HEARTBEAT_URL", ""), disabled=disabled, help=get_text(lang, "help_heartbeat_url"))
+                 new_heartbeat_url = st.text_input(get_text(lang, "label_heartbeat_url"), type="password", disabled=disabled, help=get_text(lang, "help_heartbeat_url"))
             with col_hb2:
                  new_heartbeat_interval = st.number_input(get_text(lang, "label_heartbeat_interval"), value=int(os.getenv("HEARTBEAT_INTERVAL", "0")), min_value=0, disabled=disabled, help=get_text(lang, "help_heartbeat_interval"))
 
@@ -564,8 +448,7 @@ def show_dashboard():
                 web_user_display = decrypt_value(os.getenv("WEB_UI_USERNAME", "admin"))
                 new_web_ui_username = st.text_input(get_text(lang, "label_web_ui_username"), value=web_user_display, disabled=disabled)
             with col_w2:
-                web_pass_display = decrypt_value(os.getenv("WEB_UI_PASSWORD", "admin"))
-                new_web_ui_password = st.text_input(get_text(lang, "label_web_ui_password"), value=web_pass_display, type="password", disabled=disabled)
+                new_web_ui_password = st.text_input(get_text(lang, "label_web_ui_password"), type="password", disabled=disabled)
 
             st.markdown("---")
             col_b1, col_b2, col_b3 = st.columns([1, 1, 1])
@@ -599,8 +482,14 @@ def show_dashboard():
                     st.warning(get_text(lang, "warning_gotify_required"))
             
             if submitted:
-                if not str(new_backup_password).strip():
-                    st.error(get_text(lang, "error_backup_pass_required"))
+                changed_endpoint = (
+                    (new_portainer_url and new_portainer_url != os.getenv("PORTAINER_URL", "")
+                     and not new_portainer_token)
+                    or (new_gotify_url and new_gotify_url != os.getenv("GOTIFY_URL", "")
+                        and not new_gotify_token))
+                if (not new_web_ui_username.strip() or changed_endpoint
+                        or (new_web_ui_password and not access.valid_password(new_web_ui_password))):
+                    st.error(get_text(lang, "config_error"))
                 else:
                     env_updates = {
                         "LANGUAGE": lang_options[new_lang_label],
@@ -630,40 +519,13 @@ def show_dashboard():
         st.markdown("---")
         st.subheader(get_text(lang, "subheader_rclone_editor"))
         
-        rclone_path = os.getenv("RCLONE_CONFIG_PATH", "/app/rclone.conf")
-        
-        # Check if rclone_path is a directory (Docker mount fix)
-        read_rclone_path = rclone_path
-        if os.path.isdir(read_rclone_path):
-            read_rclone_path = os.path.join(read_rclone_path, "rclone.conf")
-            st.warning(get_text(lang, "warning_rclone_isdir").format(path=rclone_path, new_path=read_rclone_path))
-            rclone_path = read_rclone_path
-
-        rclone_content = ""
-        if os.path.exists(rclone_path) and os.path.isfile(rclone_path):
-            try:
-                with open(rclone_path, "r") as f:
-                    rclone_content = f.read()
-            except Exception as e:
-                st.error(f"Error reading rclone.conf: {e}")
-        else:
-            st.info(get_text(lang, "info_rclone_not_found"))
-        
-        new_rclone_content = st.text_area("rclone.conf Content", value=rclone_content, height=200, disabled=disabled, help=get_text(lang, "help_rclone_content_hint"))
-        
-        if st.button(get_text(lang, "btn_save_rclone"), disabled=disabled):
-            try:
-                os.makedirs(os.path.dirname(rclone_path), exist_ok=True)
-                with open(rclone_path, "w") as f:
-                    f.write(new_rclone_content)
-                st.success(get_text(lang, "status_rclone_saved"))
-            except OSError as e:
-                if "Read-only file system" in str(e) or e.errno == 30:
-                    st.error(get_text(lang, "warning_ro_mount"))
-                else:
-                    st.error(get_text(lang, "error_rclone_save").format(error=e))
-            except Exception as e:
-                st.error(get_text(lang, "error_rclone_save").format(error=e))
+        with st.form("rclone_editor", clear_on_submit=True):
+            replacement = st.text_area(get_text(lang, "label_rclone_content"), height=200,
+                                       disabled=disabled)
+            if st.form_submit_button(get_text(lang, "btn_save_rclone"), disabled=disabled):
+                if replacement.strip():
+                    atomic_write(settings.RCLONE, replacement)
+                    st.success(get_text(lang, "status_rclone_saved"))
 
     # --- TAB 3: ACTION CENTER ---
     with tab_actions:
@@ -726,26 +588,12 @@ def show_dashboard():
                                     st.error(get_text(lang, "status_error_process"))
                                     status.update(label=get_text(lang, "status_error_label"), state="error")
 
-    # --- TAB 4: LOGS ---
     with tab_logs:
         st.header(get_text(lang, "header_logs"))
         
-        col_l1, col_l2 = st.columns([1, 4])
-        with col_l1:
-            if st.button(get_text(lang, "btn_refresh_logs")):
-                st.rerun()
-        with col_l2:
-            if st.button(get_text(lang, "btn_clear_logs"), type="primary"):
-                log_path = "logs/app.log"
-                try:
-                    with open(log_path, "w") as f:
-                        f.write("") # Clear file
-                    st.success(get_text(lang, "status_logs_cleared"))
-                    time.sleep(1)
-                    st.rerun()
-                except OSError:
-                    pass
-            
+        if st.button(get_text(lang, "btn_refresh_logs")):
+            st.rerun()
+
         log_path = "logs/app.log"
         try:
             with open(log_path, "r") as f:
@@ -759,27 +607,30 @@ def show_dashboard():
 def run():
     try:
         _run()
-    except SecretError:
-        st.error(get_text(os.getenv("LANGUAGE", "en"), "key_error"))
+    except (SecretError, OSError, ValueError):
+        st.error(get_text(os.getenv("LANGUAGE", "en"), "config_error"))
 
 
 def _run():
-    # Force reload env to get the latest values
-    load_env_cached()
-    
-    # Check if critical configuration exists
-    backup_password = os.getenv("BACKUP_PASSWORD")
-    web_ui_user = decrypt_value(os.getenv("WEB_UI_USERNAME"))
-    web_ui_password = decrypt_value(os.getenv("WEB_UI_PASSWORD"))
-    
-    # If setup is incomplete, redirect to setup wizard instead of relying on weak defaults.
-    if not backup_password or not web_ui_user or not web_ui_password:
-        show_setup_wizard()
-        return
-
-    # Check Authentication
-    if not check_password():
-        st.stop()  # Stop execution if not logged in
+    with settings.LOCK:
+        load_config()
+        lang = os.getenv("LANGUAGE", "en")
+        user, stored = access.current_credentials()
+        configured = os.getenv("BACKUP_PASSWORD")
+        if not configured and not stored:
+            if "identity" in st.session_state:
+                st.session_state.clear()
+            if setup_authorized(lang):
+                show_setup_wizard()
+            return
+        if (not configured or not user.strip() or not stored
+                or (not stored.startswith("pbkdf2-sha256:")
+                    and not access.valid_password(decrypt_value(stored)))):
+            st.session_state.clear()
+            st.error(get_text(lang, "config_error"))
+            return
+        if not check_password():
+            return
 
     # Scheduler is now started via entrypoint.sh as a separate process.
     # We no longer start it here to avoid duplication and dependency on UI session.

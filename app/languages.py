@@ -1,6 +1,10 @@
 # Dictionary containing translations for English, Turkish, and German
 TRANSLATIONS = {
     "en": {
+        "setup_code": "Setup code",
+        "setup_code_help": "Generate a one-time code on the host. It expires in 15 minutes.",
+        "config_error": "Check configuration, file permissions and credentials. Use at least 12 characters for the web password. Enter a new token when changing a service URL.",
+        "blank_keeps": "Leave secret fields blank to keep saved values. Use the configuration file to remove them.",
         "unprotected": "Persistent data outside the backup plan: {names}. Set backup.enable=true to include or false to exclude intentionally.",
         "inventory_unavailable": "Cannot check backup coverage. Check the Docker connection.",
         "backup_busy": "A backup is already running.",
@@ -157,7 +161,7 @@ TRANSLATIONS = {
         "header_login": "🔐 Admin Login",
         "label_web_ui_username": "Web UI Username",
         "label_web_ui_password": "Web UI Password",
-        "help_web_ui_creds": "Credentials to access this dashboard.",
+        "help_web_ui_creds": "Choose a unique dashboard password of at least 12 characters.",
         
         # Rclone Editor
         "subheader_rclone_editor": "📝 Rclone Config Editor",
@@ -176,6 +180,10 @@ TRANSLATIONS = {
     },
     
     "tr": {
+        "setup_code": "Kurulum kodu",
+        "setup_code_help": "Sunucuda tek kullanımlık bir kod üretin. Kod 15 dakika geçerlidir.",
+        "config_error": "Ayarları, dosya izinlerini ve giriş bilgilerini kontrol edin. Web parolası en az 12 karakter olmalı. Servis adresini değiştirirken yeni token girin.",
+        "blank_keeps": "Kayıtlı değerleri korumak için gizli alanları boş bırakın. Silmek için yapılandırma dosyasını düzenleyin.",
         "unprotected": "Yedekleme planı dışında kalıcı verisi olan container’lar: {names}. Dahil etmek için backup.enable=true, bilerek dışarıda bırakmak için false kullanın.",
         "inventory_unavailable": "Yedek kapsamı kontrol edilemedi. Docker bağlantısını kontrol edin.",
         "backup_busy": "Bir yedekleme zaten çalışıyor.",
@@ -332,7 +340,7 @@ TRANSLATIONS = {
         "header_login": "🔐 Yönetici Girişi",
         "label_web_ui_username": "Web Arayüz Kullanıcı Adı",
         "label_web_ui_password": "Web Arayüz Şifresi",
-        "help_web_ui_creds": "Bu panele erişim için kullanılacak kimlik bilgileri.",
+        "help_web_ui_creds": "En az 12 karakterli benzersiz bir panel parolası seçin.",
 
         # Rclone Editor
         "subheader_rclone_editor": "📝 Rclone Konfigürasyon Editörü",
@@ -351,6 +359,10 @@ TRANSLATIONS = {
     },
 
     "de": {
+        "setup_code": "Einrichtungscode",
+        "setup_code_help": "Erzeugen Sie auf dem Host einen einmaligen Code. Er gilt 15 Minuten.",
+        "config_error": "Prüfen Sie Konfiguration, Dateirechte und Anmeldedaten. Das Webpasswort muss mindestens 12 Zeichen enthalten. Bei geänderter Dienstadresse ein neues Token eingeben.",
+        "blank_keeps": "Leere Geheimfelder behalten den bisherigen Wert. Löschen Sie Werte in der Konfigurationsdatei.",
         "unprotected": "Persistente Daten außerhalb des Sicherungsplans: {names}. Mit backup.enable=true aufnehmen oder mit false bewusst ausschließen.",
         "inventory_unavailable": "Sicherungsumfang nicht verfügbar. Docker-Verbindung prüfen.",
         "backup_busy": "Eine Sicherung läuft bereits.",
@@ -507,7 +519,7 @@ TRANSLATIONS = {
         "header_login": "🔐 Admin-Login",
         "label_web_ui_username": "Web-UI Benutzername",
         "label_web_ui_password": "Web-UI Passwort",
-        "help_web_ui_creds": "Anmeldeinformationen für dieses Dashboard.",
+        "help_web_ui_creds": "Wählen Sie ein eigenes Dashboard-Passwort mit mindestens 12 Zeichen.",
 
         # Rclone Editor
         "subheader_rclone_editor": "📝 Rclone Konfigurations-Editor",

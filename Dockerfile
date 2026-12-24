@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 WORKDIR /app
 
 ARG TARGETARCH
@@ -19,8 +19,10 @@ RUN set -eu; \
     chmod 755 /usr/local/bin/rclone; rm /tmp/rclone.zip; rclone version
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-ENV PYTHONPATH=/app
+RUN pip install --only-binary=:all: --require-hashes --no-cache-dir -r requirements.txt
+
+ENV PYTHONPATH=/app BACKUP_GUARD_KEY_FILE=/run/guard-keys/secret.key
+COPY .streamlit/config.toml .streamlit/config.toml
 COPY app/ app/
 COPY main.py entrypoint.sh ./
 RUN chmod +x entrypoint.sh
