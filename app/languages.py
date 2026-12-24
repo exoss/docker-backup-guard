@@ -1,6 +1,10 @@
 # Dictionary containing translations for English, Turkish, and German
 TRANSLATIONS = {
     "en": {
+        "setup_code": "Setup code",
+        "setup_code_help": "Generate a one-time code on the host. It expires in 15 minutes.",
+        "config_error": "Check configuration, file permissions and credentials. Use at least 12 characters for the web password. Enter a new token when changing a service URL.",
+        "blank_keeps": "Leave secret fields blank to keep saved values. Use the configuration file to remove them.",
         "restore_export": "Copy selection to a separate directory",
         "restore_path": "File or directory to export",
         "restore_preview": "Preview up to 100 paths",
@@ -177,7 +181,7 @@ TRANSLATIONS = {
         "header_login": "🔐 Admin Login",
         "label_web_ui_username": "Web UI Username",
         "label_web_ui_password": "Web UI Password",
-        "help_web_ui_creds": "Credentials to access this dashboard.",
+        "help_web_ui_creds": "Choose a unique dashboard password of at least 12 characters.",
         
         # Rclone Editor
         "subheader_rclone_editor": "📝 Rclone Config Editor",
@@ -196,6 +200,10 @@ TRANSLATIONS = {
     },
     
     "tr": {
+        "setup_code": "Kurulum kodu",
+        "setup_code_help": "Sunucuda tek kullanımlık bir kod üretin. Kod 15 dakika geçerlidir.",
+        "config_error": "Ayarları, dosya izinlerini ve giriş bilgilerini kontrol edin. Web parolası en az 12 karakter olmalı. Servis adresini değiştirirken yeni token girin.",
+        "blank_keeps": "Kayıtlı değerleri korumak için gizli alanları boş bırakın. Silmek için yapılandırma dosyasını düzenleyin.",
         "restore_export": "Seçimi ayrı bir dizine kopyala",
         "restore_path": "Dışa aktarılacak dosya veya dizin",
         "restore_preview": "En fazla 100 yolu göster",
@@ -372,7 +380,7 @@ TRANSLATIONS = {
         "header_login": "🔐 Yönetici Girişi",
         "label_web_ui_username": "Web Arayüz Kullanıcı Adı",
         "label_web_ui_password": "Web Arayüz Şifresi",
-        "help_web_ui_creds": "Bu panele erişim için kullanılacak kimlik bilgileri.",
+        "help_web_ui_creds": "En az 12 karakterli benzersiz bir panel parolası seçin.",
 
         # Rclone Editor
         "subheader_rclone_editor": "📝 Rclone Konfigürasyon Editörü",
@@ -391,6 +399,10 @@ TRANSLATIONS = {
     },
 
     "de": {
+        "setup_code": "Einrichtungscode",
+        "setup_code_help": "Erzeugen Sie auf dem Host einen einmaligen Code. Er gilt 15 Minuten.",
+        "config_error": "Prüfen Sie Konfiguration, Dateirechte und Anmeldedaten. Das Webpasswort muss mindestens 12 Zeichen enthalten. Bei geänderter Dienstadresse ein neues Token eingeben.",
+        "blank_keeps": "Leere Geheimfelder behalten den bisherigen Wert. Löschen Sie Werte in der Konfigurationsdatei.",
         "restore_export": "Auswahl in eigenen Ordner kopieren",
         "restore_path": "Datei oder Ordner exportieren",
         "restore_preview": "Bis zu 100 Pfade anzeigen",
@@ -567,7 +579,7 @@ TRANSLATIONS = {
         "header_login": "🔐 Admin-Login",
         "label_web_ui_username": "Web-UI Benutzername",
         "label_web_ui_password": "Web-UI Passwort",
-        "help_web_ui_creds": "Anmeldeinformationen für dieses Dashboard.",
+        "help_web_ui_creds": "Wählen Sie ein eigenes Dashboard-Passwort mit mindestens 12 Zeichen.",
 
         # Rclone Editor
         "subheader_rclone_editor": "📝 Rclone Konfigurations-Editor",

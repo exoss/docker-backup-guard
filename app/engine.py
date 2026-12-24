@@ -18,9 +18,10 @@ import urllib.parse
 from datetime import datetime
 from dotenv import load_dotenv
 from app.api_handlers import APIHandler
-from app.config import get_env_bool
+from app.config import get_env_bool, require_success
 from app.languages import get_text
 from app.security import decrypt_value
+from app.settings import RCLONE
 
 # Performance Optimization: Use a shared requests.Session() for connection pooling.
 # This prevents TCP handshake and TLS negotiation overhead on repeated API calls.
@@ -59,17 +60,15 @@ class BackupEngine:
 
         # Load env
         env_path = ".env/config.env" if os.path.isdir(".env") else ".env"
-        load_dotenv(dotenv_path=env_path)
+        load_dotenv(dotenv_path=env_path, interpolate=False)
 
-        self.rclone_config = os.getenv("RCLONE_CONFIG_PATH", "/app/rclone.conf")
-        if os.path.isdir(self.rclone_config):
-            self.rclone_config = os.path.join(self.rclone_config, "rclone.conf")
+        self.rclone_config = RCLONE
         self.rclone_remote_name = os.getenv("RCLONE_REMOTE_NAME", "remote")
         self.rclone_destination = os.getenv("RCLONE_DESTINATION", "backups")
 
         # Decrypt sensitive fields
         self.backup_password = None
-        self.healthcheck_url = os.getenv("HEALTHCHECK_URL")
+        self.healthcheck_url = decrypt_value(os.getenv("HEALTHCHECK_URL"))
         self.verify_ssl = get_env_bool("VERIFY_SSL", True)
         self.portainer_api_configured = bool(
             os.getenv("PORTAINER_URL") and os.getenv("PORTAINER_TOKEN")
@@ -153,8 +152,8 @@ class BackupEngine:
             elif status == "failure":
                 # Unknown success-only endpoint. Never send a false success.
                 return
-            response = _shared_engine_session.get(url, timeout=10, verify=self.verify_ssl)
-            response.raise_for_status()
+            response = _shared_engine_session.get(url, timeout=10, allow_redirects=False, verify=self.verify_ssl)
+            require_success(response)
         except Exception:
             self._log("Healthcheck delivery failed", "WARNING")
 
@@ -431,6 +430,11 @@ class BackupEngine:
             except Exception:
                 paths[container.id] = []
                 result.errors.append(f"Inspection failed: {container.name}")
+        # Missing allowlisted bind mounts must not cause needless service downtime.
+        for sources in paths.values():
+            for source in sources:
+                if not os.path.exists(source):
+                    raise RuntimeError(f"Mount source unavailable: {source}")
         groups = {name: [c.id for c in group]
                   for name, group in self._group_containers(candidates).items()}
         by_id = {c.id: c for c in candidates}
