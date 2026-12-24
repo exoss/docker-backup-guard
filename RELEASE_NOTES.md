@@ -1,4 +1,8 @@
-# Unreleased
+# Docker Backup Guard v1.3.0-rc.1
+
+Release candidate for ARM64 and AMD64. Test with a separate backup directory and remote destination. Verify a restore before switching production jobs.
+
+`docker pull ghcr.io/exoss/docker-backup-guard:1.3.0-rc.1`
 
 - Full, single-container and Portainer backups track independent results. Failed and partial runs alert operators. The full monitor reports success only after cloud verification.
 - Filesystem archives now wrap a metadata-preserving tar in 7z. See the README for both restore layouts.

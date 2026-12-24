@@ -26,6 +26,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Test backup and restore before publishing
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y p7zip-full
+          command -v 7z
+          python -m pip install pytest cryptography
+          python -m pytest -q --import-mode=importlib tests app/tests
+
       - name: Downcase IMAGE_NAME for GHCR
         run: echo "GHCR_IMAGE_NAME=${GITHUB_REPOSITORY,,}" >> $GITHUB_ENV
 
@@ -62,11 +74,10 @@ jobs:
             ${{ env.REGISTRY_GHCR }}/${{ env.GHCR_IMAGE_NAME }}
             ${{ env.DOCKERHUB_REPO }}
           tags: |
-            type=ref,event=branch
+            type=raw,value=edge,enable={{is_default_branch}}
             type=ref,event=pr
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable={{is_default_branch}}
 
       # Her iki platforma da tek seferde build ve push yapar
       - name: Build and push Docker image
