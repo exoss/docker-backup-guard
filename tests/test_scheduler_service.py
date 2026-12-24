@@ -81,7 +81,7 @@ class TestSchedulerService(unittest.TestCase):
 
         mock_get.assert_called_once_with("http://example.com/missing", timeout=10, verify=False)
         mock_warning.assert_called_once()
-        self.assertIn("Heartbeat failed: 404 Client Error", mock_warning.call_args[0][0])
+        self.assertEqual("Heartbeat failed", mock_warning.call_args[0][0])
 
 if __name__ == '__main__':
     unittest.main()

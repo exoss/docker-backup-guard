@@ -113,3 +113,39 @@ class TestWorkflow(unittest.TestCase):
         store.return_value.prune.assert_not_called()
         store.return_value.publish.assert_called_once_with(good, "full", True)
         self.c.start.assert_called_once()
+
+    def test_startup_recovers_old_staging_only(self):
+        old = self.output / "temp_20250101_031122"
+        old.mkdir()
+        other = self.output / "temp_custom"
+        other.mkdir()
+        self.engine.recover_interrupted()
+        self.assertFalse(old.exists())
+        self.assertTrue(other.exists())
+        self.api.send_gotify_notification.assert_called_once()
+
+    @patch("app.engine.ArchiveStore")
+    def test_full_success_is_separate_from_single(self, store):
+        store.return_value.retry.return_value = []
+        self.c.status = "exited"
+        with patch.object(self.engine, "_pack", return_value=self.source):
+            self.assertTrue(self.engine.perform_backup())
+            self.engine._send_healthcheck.assert_called_with("success")
+            full = self.state()
+            self.assertTrue(self.engine.perform_backup("abc"))
+            data = self.state()
+            self.assertEqual(data.pop("scopes")["Container_abc"]["last_status"], "success")
+            self.assertEqual(data, full)
+        self.c.start.assert_not_called()
+        self.c.stop.assert_not_called()
+
+    @patch("app.engine.ArchiveStore")
+    def test_restart_failure_retains_journal(self, store):
+        store.return_value.retry.return_value = []
+        self.c.start.side_effect = OSError
+        with patch("time.sleep"), patch.object(self.engine, "_pack", return_value=self.source):
+            self.assertFalse(self.engine.perform_backup())
+        self.assertEqual(self.state()["last_status"], "partial")
+        self.assertTrue((self.output / "active_job.json").exists())
+        self.assertGreaterEqual(self.api.send_gotify_notification.call_count, 2)
+        store.return_value.prune.assert_not_called()

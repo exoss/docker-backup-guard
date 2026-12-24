@@ -441,6 +441,11 @@ class BackupEngine:
 
     def _recover(self, job):
         kind = job.recover(self.client)
+        for folder in Path(self.backup_root).glob("temp_*"):
+            if (re.fullmatch(r"temp_(?:portainer_)?[0-9]{8}_[0-9]{6}", folder.name)
+                    and folder.is_dir() and not folder.is_symlink()):
+                shutil.rmtree(folder)
+                self._notify("recovery", "removed abandoned staging", [folder.name])
         if kind:
             self._state(kind, "failed", issues=["Interrupted"])
             self._notify(kind, "interrupted; recovery completed")

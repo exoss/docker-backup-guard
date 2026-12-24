@@ -1,6 +1,14 @@
 # Dictionary containing translations for English, Turkish, and German
 TRANSLATIONS = {
     "en": {
+        "backup_busy": "A backup is already running.",
+        "full": "Full backup",
+        "job_success": "Success",
+        "job_failed": "Failed",
+        "job_partial": "Incomplete",
+        "job_running": "Running",
+        "job_skipped": "Skipped",
+        "portainer": "Portainer",
         "key_error": "Cannot read or save secrets. Check /backups/secret.key and its permissions.",
         # Titles
         "page_title_setup": "Docker Backup Guard - Setup",
@@ -166,6 +174,14 @@ TRANSLATIONS = {
     },
     
     "tr": {
+        "backup_busy": "Bir yedekleme zaten çalışıyor.",
+        "full": "Tam yedek",
+        "job_success": "Başarılı",
+        "job_failed": "Başarısız",
+        "job_partial": "Eksik",
+        "job_running": "Çalışıyor",
+        "job_skipped": "Atlandı",
+        "portainer": "Portainer",
         "key_error": "Gizli bilgiler okunamadı veya kaydedilemedi. /backups/secret.key dosyasını ve izinlerini kontrol edin.",
         # Titles
         "page_title_setup": "Docker Backup Guard - Kurulum",
@@ -331,6 +347,14 @@ TRANSLATIONS = {
     },
 
     "de": {
+        "backup_busy": "Eine Sicherung läuft bereits.",
+        "full": "Vollsicherung",
+        "job_success": "Erfolgreich",
+        "job_failed": "Fehlgeschlagen",
+        "job_partial": "Unvollständig",
+        "job_running": "Läuft",
+        "job_skipped": "Übersprungen",
+        "portainer": "Portainer",
         "key_error": "Geheimnisse konnten nicht gelesen oder gespeichert werden. Prüfen Sie /backups/secret.key und die Zugriffsrechte.",
         # Titles
         "page_title_setup": "Docker Backup Guard - Einrichtung",
