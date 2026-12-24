@@ -567,6 +567,9 @@ def show_dashboard():
             st.warning(get_text(lang, "warning_no_candidates"))
         else:
             for container in candidates:
+                if container.attrs.get("Mounts") == []:
+                    st.warning(get_text(lang, "no_mounts").format(name=container.name))
+                    continue
                 with st.expander(f"📦 {container.name} ({container.short_id})"):
                     st.write(f"**{get_text(lang, 'label_status')}:** {container.status}")
                     try:

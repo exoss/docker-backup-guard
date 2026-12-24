@@ -1,0 +1,56 @@
+# Automatic sources on Linux and Raspberry Pi
+
+[Turkish instructions](#türkçe) · [Upgrade guide](UPGRADE.en.md)
+
+Use the helper files from this checkout. The original v2.1.0 tag predates the timer. The helper works with the released image. It needs Python 3.9+, systemd, Docker Compose and a local rootful Docker daemon.
+
+## Prepare the Stack
+
+Save the existing Compose file. For Portainer, export the Stack and its variables, then keep a matching host copy with absolute bind paths. Use the same Compose project name. Check the running deployment with
+
+```sh
+docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.project.config_files"}}' docker-backup-guard
+```
+
+A path under `/data/compose/` typically belongs to Portainer. Keep both definitions aligned when editing the Stack. The timer uses the host copy. It can reapply that copy after a Portainer redeploy. Keep the image pinned and preserve DNS overrides, ports and timezone. Remove manual `/hostfs/...` and Docker volume source mappings from both base definitions. Keep Guard's four storage mounts and the socket proxy. Reserve `docker-compose.override.yml` for generated sources.
+
+## Install
+
+Run from the checkout as a Docker administrator. Adjust the project, deployment path and trusted directories. Protect the base file and its parent from untrusted writes. The service runs as root.
+
+```sh
+sudo install -m 644 tools/guard_sources.py /usr/local/lib/guard-sources.py
+sudo install -m 644 deploy/guard-sources.{service,timer} /etc/systemd/system/
+sudo tee /etc/guard-sources.conf >/dev/null <<'CONFIG'
+PROJECT=docker-backup-guard
+BASE=/srv/guard/docker-compose.yml
+ROOTS="--allow-root /opt"
+CONFIG
+sudo systemctl daemon-reload
+sudo python3 -I /usr/local/lib/guard-sources.py -p docker-backup-guard -f /srv/guard/docker-compose.yml --allow-root /opt --prepare --apply
+cd /srv/guard
+sudo docker compose --env-file /dev/null -p docker-backup-guard up -d
+sudo systemctl enable --now guard-sources.timer
+sudo systemctl start guard-sources.service
+sudo journalctl -u guard-sources.service -n 10
+```
+
+For an already running installation, skip the `up` command and let the service check for changes. A Portainer redeploy may temporarily remove mounts. Start the service immediately after redeploying and verify the journal before running a backup.
+
+## Operation
+
+Set `backup.enable: "true"` on the application and redeploy it. Within about two minutes the helper checks running and stopped containers. It grants read-only access to the selected descendants of approved roots and standard Docker volumes under `/var/lib/docker/volumes/<name>/_data`. Add another `--allow-root /srv/apps` to both commands and ROOTS if needed. A selected directory includes its entire subtree. Keep unrelated data outside it.
+
+A source change briefly recreates Guard alone. Jobs and pending recovery markers defer changes. A rejected path stops reconciliation and leaves existing mounts in place. Correct the path, rerun the service and check the log. Removing a label requires recreating the application container. The timer never starts a stopped Guard or pulls an image.
+
+Before rollback, run `sudo systemctl disable --now guard-sources.timer`, wait for the service to finish and move the generated override aside. Restore the saved base file and follow the rollback guide.
+
+## Türkçe
+
+Bu çalışma kopyasındaki araçları kullanın. İlk v2.1.0 etiketi zamanlayıcıyı içermez. Pi üzerinde Portainer Stack dosyasını ve değişkenlerini yedekleyin. Yukarıdaki `docker inspect` komutuyla proje adını bulun. Portainer ve sunucudaki Compose dosyalarında aynı mutlak yolları kullanın. Elle eklenen kaynakları çıkarın. Guard’ın dört veri bağlantısını, proxy ayarlarını, saat dilimini ve varsa `extra_hosts` değerini koruyun. Stack değişikliklerini sunucudaki dosyaya da uygulayın.
+
+[Kurulum komutlarında](#install) proje adını, dosya yolunu ve izin verilen dizinleri uyarlayın. Servis root olarak çalışır. Dosyaları yalnızca yöneticiler değiştirebilsin. Guard zaten çalışıyorsa `up` adımını atlayın. Portainer üzerinden yeniden dağıtım sonrasında servisi hemen çalıştırıp günlüğü kontrol edin.
+
+Uygulamaya `backup.enable: "true"` etiketini ekleyip yeniden dağıtın. Yaklaşık iki dakika içinde yalnızca etiketli kaynaklar salt okunur bağlanır. Örnek ayar `/opt` altındaki yolları ve standart Docker birimlerini destekler. Ek dizinler için hem ROOTS değerine hem hazırlık komutuna `--allow-root /srv/apps` ekleyin. Seçilen dizinin tüm alt ağacı okunabilir.
+
+Yollar değişince yalnız Guard kısa süreliğine yeniden oluşturulur. Etkin işler veya bekleyen kurtarma işlemleri değişikliği erteler. İzin dışı bir yol varsa önceki bağlantılar korunur. Günlüğü inceleyip hatayı düzeltin ve servisi yeniden çalıştırın. Geri dönüşten önce zamanlayıcıyı `sudo systemctl disable --now guard-sources.timer` ile kapatın. Servis bitince üretilen ek dosyayı ayırıp eski Stack’i geri yükleyin.

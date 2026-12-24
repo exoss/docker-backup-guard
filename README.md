@@ -12,6 +12,8 @@ Docker Backup Guard backs up Docker volumes, bind mounts and Portainer configura
 
 [Install](#new-installations) · [Upgrade](#upgrading-from-an-earlier-release) · [Recovery](#recovery) · [Live restore](#live-directory-recovery) · [Restic](#optional-incremental-snapshots) · [Release notes](v2.1.0_RELEASE_NOTES.md)
 
+For LAN access, add a second port entry such as `"192.168.1.50:8501:8501"` using the server’s fixed LAN address. This is the server address, shared by all clients that can reach it. HTTP sends credentials in clear text. Prefer HTTPS or the default localhost binding with an SSH tunnel.
+
 ## What it does
 
 - Select containers with `backup.enable=true` and grant read-only access to their data. The scheduler groups overlapping mounts and restarts active services before compression.
@@ -35,12 +37,14 @@ docker compose run --rm --no-deps docker-backup-guard python -m app.access
 ```
 
 1. Keep the printed code private. It expires in 15 minutes. Rerun the command to replace it.
-2. Add read-only source mounts in `docker-compose.yml` for every selected container. For example, map `/srv/git:/hostfs/srv/git:ro`. For a named volume, mount its actual Docker data directory at the same path inside the container. The default configuration grants no access to host backup sources.
+2. For automatic discovery, install the [Linux source timer](docs/AUTOMATIC_SOURCES.md) from this checkout. For manual access, add read-only source mounts in `docker-compose.yml` for every selected container. For example, map `/srv/git:/hostfs/srv/git:ro`. For a named volume, mount its actual Docker data directory at the same path inside the container. The default configuration grants no access to host backup sources.
 3. Run `docker compose up -d` and open `http://127.0.0.1:8501` on the host. For remote use, tunnel the local port over SSH or configure a TLS reverse proxy. Keep the Docker control network private.
 4. Enter the code, choose a web password of at least 12 characters and save your backup password separately. Configure the remote and optional monitoring services. Use final service URLs. Redirects are rejected.
 5. Check the first backup and restore a sample before enabling scheduled backups.
 
 ### Upgrading from an earlier release
+
+The original v2.1.0 checkout below contains the manual workflow. For version checks, Portainer and automatic mounts, use the [updated preparation steps](docs/UPGRADE.en.md#portainer-and-automatic-preparation) from this checkout. If `latest` already changed the running image, stop and identify a verified 1.3.0 rollback image first.
 
 **1. Preserve the old installation.** Wait for active jobs to finish. Keep the original archive password, key, settings, rclone file and a verified backup off the host. Run the following in the old project directory while both old containers still exist. Use unused filenames and stop on any error. For custom Compose files or paths, follow the [full English guide](docs/UPGRADE.en.md) or [Turkish guide](docs/UPGRADE.md).
 
@@ -67,7 +71,7 @@ docker compose --env-file /dev/null -f compose.migrate.yml run --rm --no-deps mi
 
 The helper copies settings and rclone configuration into `config/guard/` and the encryption key into `keys/`. Protect `migration/v1.3.0/` as it contains secrets. If prompted, reset the dashboard login with `docker compose --env-file /dev/null run --rm --no-deps docker-backup-guard python -m app.settings`.
 
-**3. Verify before relying on the new installation.** Add every read-only source mount to the new Compose file and check the timezone, remote and retention policy **before** starting. The saved schedule may be active immediately.
+**3. Verify before relying on the new installation.** Set up [automatic sources](docs/AUTOMATIC_SOURCES.md) or add manual read-only mounts. Check the timezone, remote and retention policy **before** starting. The saved schedule may be active immediately.
 
 ```sh
 docker compose --env-file /dev/null config -q
@@ -97,7 +101,7 @@ The Docker build installs the Python 3.12 lock with hashes. Update `requirements
 ## ⚙️ Configuration
 
 ### Label Your Containers
-Add the label to each service you want to back up in its own Compose file or in Portainer. Grant the backup container access to the matching sources separately.
+Add the label to each service you want to back up in its own Compose file or in Portainer. With the [source timer](docs/AUTOMATIC_SOURCES.md), this label is enough for approved paths. Without it, grant the backup container access to the matching sources separately.
 
 ```yaml
 services:

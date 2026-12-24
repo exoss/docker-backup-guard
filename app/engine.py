@@ -421,6 +421,9 @@ class BackupEngine:
         for container in candidates:
             try:
                 container.reload()
+                if not container_id and container.attrs.get("Mounts") == []:
+                    self._log(f"No mounts, skipping {container.name}", "WARNING")
+                    continue
                 sources = []
                 for source in self.get_container_volumes(container):
                     # Check before collapsing descendants. cp -a preserves links
@@ -437,6 +440,9 @@ class BackupEngine:
             except Exception:
                 paths[container.id] = []
                 result.errors.append(f"Inspection failed: {container.name}")
+        candidates = [c for c in candidates if c.id in paths]
+        if not candidates:
+            raise RuntimeError("No accessible sources: all labeled containers have no mounts")
         failed = check_space(self.backup_root, [p for values in paths.values() for p in values])
         if failed:
             result.errors.extend(f"Size scan failed: {root}" for root in failed)

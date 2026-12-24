@@ -82,6 +82,21 @@ class TestWorkflow(unittest.TestCase):
         self.assertFalse(os.path.lexists(folder / "localtime"))
         self.assertEqual((folder / "document").read_text(), "kept")
 
+    @patch("app.engine.ArchiveStore")
+    def test_empty_container_does_not_make_other_backups_partial(self, store):
+        store.return_value.retry.return_value = []
+        empty = Mock(id="empty", attrs={"Mounts": []}, labels=self.c.labels)
+        self.engine.get_backup_candidates.return_value.append(empty)
+        (self.source / "document").write_text("kept")
+        self.assertTrue(self.engine.perform_backup())
+        empty.stop.assert_not_called()
+        self.c.start.assert_called_once()
+
+    def test_only_empty_containers_still_fail(self):
+        self.c.attrs["Mounts"] = []
+        self.failure()
+        self.c.stop.assert_not_called()
+
     def test_missing_source_stops_before_downtime(self):
         self.engine.get_container_volumes.return_value = [str(self.root / "not-mounted")]
         self.failure()

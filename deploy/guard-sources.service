@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh Docker Backup Guard read-only sources
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+UMask=0077
+EnvironmentFile=/etc/guard-sources.conf
+ExecStart=/usr/bin/python3 -I /usr/local/lib/guard-sources.py -p ${PROJECT} -f ${BASE} $ROOTS --apply
