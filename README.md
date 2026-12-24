@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54)
 ![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=for-the-badge&logo=Streamlit&logoColor=white)
 ![Rclone](https://img.shields.io/badge/Rclone-333333?style=for-the-badge&logo=rclone&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.3.0-blue?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-v1.4.0-blue?style=for-the-badge)
 
 **Docker Backup Guard** is a robust, user-friendly backup automation tool for Docker containers. It combines a modern web interface with powerful background workers to ensure your data is safe, encrypted, and synced to the cloud.
 
@@ -182,7 +182,7 @@ If you don't have an `rclone.conf` yet:
 
 ## Release channels
 
-Use `ghcr.io/exoss/docker-backup-guard:1.3.0` to pin this release. Stable versions update `latest`. The `edge` tag follows the default branch. Pre-release tags are intended for isolated testing.
+Use `ghcr.io/exoss/docker-backup-guard:1.4.0` to pin this release. Stable versions update `latest`. The `edge` tag follows the default branch. Pre-release tags are intended for isolated testing.
 
 ---
 
@@ -248,7 +248,7 @@ Review the dashboard warning after deploying a new stack. Give each service with
 
 Configure separate `HEARTBEAT_URL` and `HEALTHCHECK_URL` monitors. The first tracks scheduler availability, including during uploads. The second tracks backup results. Check Docker health as well as restart counts. A stalled scheduler fails the healthcheck even when Streamlit responds.
 
-See [upgrade notes](UNRELEASED.md) for the TLS default and image changes.
+See [upgrade notes](v1.4.0_RELEASE_NOTES.md) for the TLS default and image changes.
 
 ## Recovery roadmap
 
