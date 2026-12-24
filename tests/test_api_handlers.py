@@ -69,3 +69,23 @@ class TestAPIHandlers(unittest.TestCase):
         mock_session_instance.get.assert_called_once()
         _, kwargs = mock_session_instance.get.call_args
         self.assertTrue(kwargs["verify"])
+
+    @patch("app.api_handlers.APIHandler._get_session")
+    def test_tls_default_and_explicit_opt_out(self, session):
+        import os
+        from app.api_handlers import APIHandler
+        with patch.dict(os.environ, {}, clear=True), patch("app.api_handlers.load_dotenv"):
+            self.assertTrue(APIHandler().verify_ssl)
+            os.environ["VERIFY_SSL"] = "false"
+            self.assertFalse(APIHandler().verify_ssl)
+
+    @patch("app.api_handlers.logger.error")
+    def test_monitor_error_does_not_log_address(self, log):
+        from app.api_handlers import APIHandler
+        handler = APIHandler.__new__(APIHandler)
+        handler.healthcheck_url = "https://example.invalid/monitor"
+        handler.verify_ssl = True
+        handler.session = MagicMock()
+        handler.session.get.side_effect = OSError(handler.healthcheck_url)
+        handler.send_healthcheck_ping()
+        self.assertNotIn(handler.healthcheck_url, str(log.call_args))

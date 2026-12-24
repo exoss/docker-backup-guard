@@ -69,7 +69,7 @@ class BackupEngine:
         # Decrypt sensitive fields
         self.backup_password = None
         self.healthcheck_url = os.getenv("HEALTHCHECK_URL")
-        self.verify_ssl = get_env_bool("VERIFY_SSL", False)
+        self.verify_ssl = get_env_bool("VERIFY_SSL", True)
         self.portainer_api_configured = bool(
             os.getenv("PORTAINER_URL") and os.getenv("PORTAINER_TOKEN")
         )

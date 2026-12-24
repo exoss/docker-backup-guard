@@ -7,6 +7,7 @@ import secrets
 import collections
 import re
 from dotenv import load_dotenv
+from app.config import get_env_bool
 from app import engine
 from app import api_handlers
 from app.languages import get_text
@@ -198,7 +199,7 @@ def show_setup_wizard():
 
         verify_ssl = st.checkbox(
             get_text(lang, "label_verify_ssl"),
-            value=False,
+            value=get_env_bool("VERIFY_SSL", True),
             help=get_text(lang, "help_verify_ssl"),
         )
         
@@ -520,7 +521,7 @@ def show_dashboard():
                 )
                 new_verify_ssl = st.checkbox(
                     get_text(lang, "label_verify_ssl"),
-                    value=os.getenv("VERIFY_SSL", "false").lower() == "true",
+                    value=get_env_bool("VERIFY_SSL", True),
                     disabled=disabled,
                     help=get_text(lang, "help_verify_ssl"),
                 )
