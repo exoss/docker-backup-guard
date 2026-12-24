@@ -70,10 +70,14 @@ def send_heartbeat(url):
                 response = _heartbeat_session.get(url, timeout=10, verify=False)
         response.raise_for_status()
     except Exception as e:
-        logger.warning(f"Heartbeat failed: {e}")
+        logger.warning("Heartbeat failed")
 
 def scheduler_loop():
     logger.info("Scheduler Service Started.")
+    try:
+        BackupEngine().recover_interrupted()
+    except Exception:
+        logger.error("Startup recovery unavailable")
     
     # State tracking to detect config changes
     current_schedule_enabled = False
@@ -135,7 +139,7 @@ def scheduler_loop():
                 if hb_url and hb_interval > 0:
                     prepared_url = _prepare_heartbeat_url(hb_url)
                     schedule.every(hb_interval).minutes.do(send_heartbeat, url=prepared_url)
-                    logger.info(f"💓 Heartbeat Enabled: Every {hb_interval} minutes -> {hb_url}")
+                    logger.info(f"💓 Heartbeat Enabled: Every {hb_interval} minutes")
                 else:
                     if hb_url:
                         logger.info("💓 Heartbeat Disabled (Interval is 0).")

@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54)
 ![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=for-the-badge&logo=Streamlit&logoColor=white)
 ![Rclone](https://img.shields.io/badge/Rclone-333333?style=for-the-badge&logo=rclone&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.2.3-blue?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-v1.3.0-blue?style=for-the-badge)
 
 **Docker Backup Guard** is a robust, user-friendly backup automation tool for Docker containers. It combines a modern web interface with powerful background workers to ensure your data is safe, encrypted, and synced to the cloud.
 
@@ -15,7 +15,7 @@ Designed for **Raspberry Pi** and Linux servers, it supports both **Volume/Bind 
 ### 📦 Backup & Restore
 *   **Smart Volume Detection:** Automatically finds volumes and bind mounts for containers labeled with `backup.enable=true`.
 *   **Portainer API Integration:** Specifically designed to backup Portainer configurations via its API, avoiding database corruption risks.
-*   **Atomic Snapshots:** Stops containers briefly to copy data, then restarts them immediately to minimize downtime before compression begins.
+*   **Grouped snapshots:** Stops active containers sharing a stack or overlapping mounts and restarts them before compression.
 *   **AES-256 Encryption:** All backups are compressed and encrypted using standard libraries.
 *   **Cloud Sync:** Built-in **Rclone** support to sync backups to Google Drive, S3, Dropbox, and 40+ other providers.
 
@@ -145,7 +145,7 @@ The application manages these automatically via the UI, but you can manually edi
 | `HEARTBEAT_INTERVAL` | Minutes between heartbeat pings (0 = disabled) | `0` |
 | `SCHEDULE_ENABLE` | `true` / `false` to enable daily backups | `false` |
 | `SCHEDULE_TIME` | Time of day to run backup (24h format) | `03:00` |
-| `RETENTION_DAYS` | Number of days to keep local and cloud backups | `7` |
+| `RETENTION_DAYS` | Days before verified remote backups expire (0 disables expiry) | `7` |
 | `TZ` | Timezone for scheduler | `Europe/Berlin` |
 | `LANGUAGE` | UI language: `en`, `tr`, or `de` | `en` |
 | `WEB_UI_USERNAME` | Web dashboard login username | `admin` |
@@ -180,13 +180,9 @@ If you don't have an `rclone.conf` yet:
 
 ---
 
-## ⚡ Performance (v1.2.0)
-*   **O(1) membership lookups:** Module-level `frozenset` constants eliminate repeated list allocations in hot paths.
-*   **Bulk container fetch:** Single Docker API call replaces N+1 per-container reloads, chunked into batches of 30 to avoid URI limits.
-*   **Heartbeat pre-calculation:** URL parsing moved from every periodic tick to config-load time (>99% CPU reduction).
-*   **Parallel stop/start:** `ThreadPoolExecutor` parallelizes container operations, reducing downtime for multi-container stacks.
-*   **Connection pooling:** `requests.Session` with HTTP adapter reuse for Gotify/Portainer API calls.
-*   **Immutable tuples:** Hot-path membership checks use tuples instead of inline lists.
+## Release channels
+
+Use `ghcr.io/exoss/docker-backup-guard:1.3.0` to pin this release. Stable versions update `latest`. The `edge` tag follows the default branch. Pre-release tags are intended for isolated testing.
 
 ---
 
@@ -213,3 +209,35 @@ If you don't have an `rclone.conf` yet:
 ---
 
 **License:** MIT
+
+## Verified backups and recovery
+
+Set the following options in the environment or config file. Restart the service after changes.
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `RCLONE_TIMEOUT_SECONDS` | 10800 | Timeout per transfer or remote verification |
+| `COPY_TIMEOUT_SECONDS` | 300 | Timeout per source path |
+| `MIN_KEEP_BACKUPS` | 2 | Minimum verified copies per scope, at least one |
+| `MIN_FREE_MB` | 512 | Free space reserve in MiB beyond the estimated three copies of source data |
+
+Persist `/backups` across restarts. It contains `secret.key`, the job journal, the upload index and pending archives. Keep the backup password and a protected key copy off the server. Losing the key prevents reading encrypted settings. Restore the original key before retrying.
+
+A full run includes stopped labeled containers, groups overlapping mounts, stops active members, copies data and restarts services before compression. Previously stopped members stay stopped. A symlink anywhere in the mount source path is reported as incomplete. Symlinks inside copied directories are preserved. New filesystem archives contain `hostfs.tar` inside encrypted 7z. The engine tests the archive and compares remote size and hashes. Without a common hash, verification downloads the object again. Budget for extra bandwidth and temporary disk use.
+
+Failed uploads stay local for retry on the next run. Keep the same rclone destination until pending uploads finish. A missing pending file or changed target suspends automatic expiry. Investigate the archive index and preserve all remaining copies before manual reconciliation. Monitor free space and investigate persistent failures. Only verified uploads release their local copy. Expiry applies to indexed, complete remote backups separately for full runs, individual container IDs and Portainer. Partial and legacy archives require manual review. A partial backup never triggers expiry. Only full runs signal monitor success. If notification delivery fails, other failed jobs can also signal monitor failure.
+
+### Restore to an empty directory
+
+Use a trusted archive and enter the password when prompted. Inspect paths before restoring any live service.
+
+```sh
+7z t /path/to/Backup_example.7z
+7z x /path/to/Backup_example.7z
+tar -tf hostfs.tar
+tar --numeric-owner --acls --xattrs -xpf hostfs.tar
+```
+
+Use appropriate privileges to restore ownership. Older 7z files may already contain the `hostfs/` tree. Check nested mounts for duplicate directories such as `data/data` or `logs/logs` before copying. Portainer archives retain their separate API export format.
+
+Startup recovery retries recorded container starts and cleans abandoned staging. Reserve `temp_YYYYMMDD_HHMMSS` and `temp_portainer_YYYYMMDD_HHMMSS` in the backup directory for legacy staging only.

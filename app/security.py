@@ -5,14 +5,18 @@ from cryptography.fernet import Fernet
 # Store key in a persistent location (e.g., mapped volume)
 KEY_FILE = "/backups/secret.key" 
 
-@lru_cache(maxsize=1)
-def _get_key():
+class SecretError(RuntimeError):
+    """A configured secret cannot be safely read or stored."""
+
+
+def _get_key(create=True):
     """Loads or creates the encryption key."""
     try:
         with open(KEY_FILE, "rb") as f:
             return f.read()
     except FileNotFoundError:
-        pass
+        if not create:
+            raise SecretError("Missing encryption key") from None
     except Exception as e:
         print(f"Error reading encryption key from {KEY_FILE}: {e}")
         raise RuntimeError(f"Failed to read existing encryption key: {e}")
@@ -21,10 +25,12 @@ def _get_key():
     key = Fernet.generate_key()
     try:
         os.makedirs(os.path.dirname(KEY_FILE), exist_ok=True)
-        with open(KEY_FILE, "wb") as f:
+        with open(KEY_FILE, "xb", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
             f.write(key)
-    except Exception as e:
-        print(f"Warning: Could not save encryption key to {KEY_FILE}: {e}")
+    except FileExistsError:
+        return _get_key(create=False)
+    except OSError as exc:
+        raise SecretError("Cannot persist key") from exc
     return key
 
 @lru_cache(maxsize=1)
@@ -44,22 +50,16 @@ def encrypt_value(value):
         f = _get_fernet(_get_key())
         token = f.encrypt(value.encode()).decode()
         return f"ENC({token})"
-    except Exception as e:
-        print(f"Encryption error: {e}")
-        return value
+    except Exception as exc:
+        raise SecretError("Encryption failed") from exc
+
 
 def decrypt_value(value):
-    """Decrypts a string value if it starts with ENC(."""
-    if not value:
-        return ""
-    
-    if value.startswith("ENC("):
-        try:
-            token = value[4:-1]
-            f = _get_fernet(_get_key())
-            return f.decrypt(token.encode()).decode()
-        except Exception as e:
-            print(f"Decryption error: {e}")
-            return value # Return original on failure
-            
-    return value
+    if not value or not value.startswith("ENC("):
+        return value or ""
+    try:
+        if not value.endswith(")"):
+            raise ValueError
+        return _get_fernet(_get_key(create=False)).decrypt(value[4:-1].encode()).decode()
+    except Exception as exc:
+        raise SecretError("Decryption failed") from exc

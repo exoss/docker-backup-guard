@@ -10,11 +10,11 @@ from dotenv import load_dotenv
 from app import engine
 from app import api_handlers
 from app.languages import get_text
-from app.security import encrypt_value, decrypt_value
+from app.security import encrypt_value, decrypt_value, SecretError
 
 # Constants
 ENV_FILE = ".env"
-APP_VERSION = "v1.2.3"
+APP_VERSION = "v1.3.0"
 
 # Module-level tuple to avoid repeated list allocation on every save_env call
 SENSITIVE_KEYS = ("PORTAINER_TOKEN", "GOTIFY_TOKEN", "BACKUP_PASSWORD", "WEB_UI_PASSWORD", "WEB_UI_USERNAME")
@@ -360,12 +360,7 @@ def show_dashboard():
 
     st.title(get_text(lang, "header_dashboard"))
     
-    # Initialize Engine (Cached)
-    @st.cache_resource
-    def get_backup_engine():
-        return engine.BackupEngine()
-        
-    backup_engine = get_backup_engine()
+    backup_engine = engine.BackupEngine()
 
     # Cache candidates with TTL (60 seconds)
     # Performance optimization: Use @st.cache_resource instead of @st.cache_data for Docker objects.
@@ -405,6 +400,16 @@ def show_dashboard():
         except OSError:
             pass
         
+        for scope, record in [("full", state), *state.get("scopes", {}).items()]:
+            if "last_status" in record:
+                label = get_text(lang, scope) if scope in ("full", "portainer") else scope
+                status = get_text(lang, "job_" + record["last_status"])
+                st.text(f"{label} · {status} · {record.get('last_attempt', '')}")
+                if scope != "full":
+                    st.caption(get_text(lang, "metric_last_success") + " " + record.get("last_success", "—"))
+                if record.get("issues"):
+                    st.warning(", ".join(record["issues"]))
+
         col1, col2, col3 = st.columns(3)
         with col1:
             st.metric(get_text(lang, "metric_last_success"), state.get("last_success", "Never"))
@@ -432,19 +437,11 @@ def show_dashboard():
                     success = backup_engine.perform_backup(progress_callback=update_progress, lang=lang)
                     if success:
                         st.success(get_text(lang, "status_complete"))
-                        api_handlers.APIHandler().send_gotify_notification(
-                            get_text(lang, "notif_full_success_title"), 
-                            get_text(lang, "notif_full_success_msg")
-                        )
                         status.update(label=get_text(lang, "status_complete"), state="complete")
                         time.sleep(2)
                         st.rerun()
                     else:
                         st.error(get_text(lang, "status_error_process"))
-                        api_handlers.APIHandler().send_gotify_notification(
-                            get_text(lang, "notif_full_error_title"), 
-                            get_text(lang, "notif_full_error_msg"), priority=8
-                        )
                         status.update(label=get_text(lang, "status_error_label"), state="error")
 
     # --- TAB 2: SETTINGS ---
@@ -675,7 +672,7 @@ def show_dashboard():
                          st.error(get_text(lang, "error_no_pass"))
                          status.update(label=get_text(lang, "status_failed"), state="error")
                     else:
-                        success = backup_engine.perform_portainer_backup()
+                        success = backup_engine.perform_portainer_backup(status.write, lang)
                         if success:
                             st.success(get_text(lang, "status_backup_portainer_success"))
                             status.update(label=get_text(lang, "status_backup_portainer_success"), state="complete")
@@ -715,20 +712,12 @@ def show_dashboard():
                                 def update_progress(msg):
                                     status.write(msg)
                                     
-                                success = backup_engine.perform_backup(container_id=container.id, progress_callback=update_progress)
+                                success = backup_engine.perform_backup(container_id=container.id, progress_callback=update_progress, lang=lang)
                                 if success:
                                     st.success(get_text(lang, "status_complete"))
-                                    api_handlers.APIHandler().send_gotify_notification(
-                                        get_text(lang, "notif_success_title"), 
-                                        get_text(lang, "notif_success_msg").format(name=container.name)
-                                    )
                                     status.update(label=get_text(lang, "status_complete"), state="complete")
                                 else:
                                     st.error(get_text(lang, "status_error_process"))
-                                    api_handlers.APIHandler().send_gotify_notification(
-                                        get_text(lang, "notif_error_title"), 
-                                        get_text(lang, "notif_error_msg").format(name=container.name), priority=8
-                                    )
                                     status.update(label=get_text(lang, "status_error_label"), state="error")
 
     # --- TAB 4: LOGS ---
@@ -762,6 +751,13 @@ def show_dashboard():
             st.info("No logs found.")
 
 def run():
+    try:
+        _run()
+    except SecretError:
+        st.error(get_text(os.getenv("LANGUAGE", "en"), "key_error"))
+
+
+def _run():
     # Force reload env to get the latest values
     load_env_cached()
     
