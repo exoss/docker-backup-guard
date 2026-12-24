@@ -14,7 +14,7 @@ from app.security import encrypt_value, decrypt_value, SecretError
 
 # Constants
 ENV_FILE = ".env"
-APP_VERSION = "v1.3.0-rc.1"
+APP_VERSION = "v1.3.0"
 
 # Module-level tuple to avoid repeated list allocation on every save_env call
 SENSITIVE_KEYS = ("PORTAINER_TOKEN", "GOTIFY_TOKEN", "BACKUP_PASSWORD", "WEB_UI_PASSWORD", "WEB_UI_USERNAME")
