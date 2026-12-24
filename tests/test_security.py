@@ -7,7 +7,6 @@ import app.security
 class TestSecurity(unittest.TestCase):
     def setUp(self):
         # Clear lru_cache for _get_key and _get_fernet
-        app.security._get_key.cache_clear()
         if hasattr(app.security, '_get_fernet'):
             app.security._get_fernet.cache_clear()
 
@@ -64,8 +63,8 @@ class TestSecurity(unittest.TestCase):
     @patch('app.security._get_key')
     def test_encrypt_value_exception(self, mock_get_key):
         mock_get_key.side_effect = Exception("Mocked exception")
-        # Should return original value on error
-        self.assertEqual(app.security.encrypt_value("my_secret"), "my_secret")
+        with self.assertRaises(app.security.SecretError):
+            app.security.encrypt_value("my_secret")
 
 
     def test_decrypt_value_empty(self):
@@ -90,8 +89,19 @@ class TestSecurity(unittest.TestCase):
     @patch('app.security._get_key')
     def test_decrypt_value_exception(self, mock_get_key):
         mock_get_key.side_effect = Exception("Mocked exception")
-        # Should return original value on error
-        self.assertEqual(app.security.decrypt_value("ENC(invalid_token)"), "ENC(invalid_token)")
+        with self.assertRaises(app.security.SecretError):
+            app.security.decrypt_value("ENC(invalid_token)")
+
+    def test_missing_key_is_not_replaced_on_decrypt(self):
+        with patch("builtins.open", side_effect=FileNotFoundError) as reader:
+            with self.assertRaises(app.security.SecretError):
+                app.security.decrypt_value("ENC(invalid)")
+            reader.assert_called_once()
+
+    def test_save_key_failure(self):
+        with patch("builtins.open", side_effect=[FileNotFoundError, PermissionError]), patch("os.makedirs"):
+            with self.assertRaises(app.security.SecretError):
+                app.security.encrypt_value("example")
 
 if __name__ == '__main__':
     unittest.main()

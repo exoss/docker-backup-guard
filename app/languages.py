@@ -1,6 +1,7 @@
 # Dictionary containing translations for English, Turkish, and German
 TRANSLATIONS = {
     "en": {
+        "key_error": "Cannot read or save secrets. Check /backups/secret.key and its permissions.",
         # Titles
         "page_title_setup": "Docker Backup Guard - Setup",
         "header_setup": "🛠️ Initial Setup Wizard",
@@ -165,6 +166,7 @@ TRANSLATIONS = {
     },
     
     "tr": {
+        "key_error": "Gizli bilgiler okunamadı veya kaydedilemedi. /backups/secret.key dosyasını ve izinlerini kontrol edin.",
         # Titles
         "page_title_setup": "Docker Backup Guard - Kurulum",
         "header_setup": "🛠️ İlk Kurulum Sihirbazı",
@@ -329,6 +331,7 @@ TRANSLATIONS = {
     },
 
     "de": {
+        "key_error": "Geheimnisse konnten nicht gelesen oder gespeichert werden. Prüfen Sie /backups/secret.key und die Zugriffsrechte.",
         # Titles
         "page_title_setup": "Docker Backup Guard - Einrichtung",
         "header_setup": "🛠️ Ersteinrichtungs-Assistent",

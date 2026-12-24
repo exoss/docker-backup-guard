@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 from app import engine
 from app import api_handlers
 from app.languages import get_text
-from app.security import encrypt_value, decrypt_value
+from app.security import encrypt_value, decrypt_value, SecretError
 
 # Constants
 ENV_FILE = ".env"
@@ -762,6 +762,13 @@ def show_dashboard():
             st.info("No logs found.")
 
 def run():
+    try:
+        _run()
+    except SecretError:
+        st.error(get_text(os.getenv("LANGUAGE", "en"), "key_error"))
+
+
+def _run():
     # Force reload env to get the latest values
     load_env_cached()
     
