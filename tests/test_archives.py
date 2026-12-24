@@ -82,3 +82,19 @@ class TestArchiveStore(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.store.prune("full")
         self.assertFalse(self.deletions())
+
+    def test_interrupted_hash_keeps_verified_archive_queued(self):
+        from app.snapshot import Job
+        with Job(self.root) as job:
+            stage = job.begin("full")
+            file = stage / "Backup_new.7z"
+            file.write_bytes(b"abc")
+            with patch("app.archives.digests", side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    self.store.publish(file, "full", False)
+        with Job(self.root) as job:
+            job.recover(Mock())
+            store = ArchiveStore(self.root, self.store.target, self.runner, Mock())
+            self.assertEqual(store.retry(), [])
+            self.assertEqual(store.entries[file.name]["state"], "verified")
+            self.assertFalse((self.root / file.name).exists())

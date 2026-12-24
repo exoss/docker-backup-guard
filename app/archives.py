@@ -33,6 +33,32 @@ def digests(path):
     return {digest.name: digest.hexdigest() for digest in hashes}
 
 
+def finish_handoff(root, stage):
+    """Complete an interrupted move before staging can be discarded."""
+    marker = stage / ".ready.json"
+    if not marker.exists():
+        return
+    record = json.loads(marker.read_text())
+    name = record.pop("name")
+    if Path(name).name != name or not name.endswith(".7z"):
+        raise ValueError("Invalid archive handoff")
+    index = root / "archive_index.json"
+    entries = json.loads(index.read_text()) if index.exists() else {}
+    source = stage / name
+    dest = root / name
+    if name not in entries:
+        record["hashes"] = digests(source)
+        entries[name] = record
+        save_json(index, entries)
+    if source.exists():
+        if dest.exists():
+            raise FileExistsError(name)
+        source.replace(dest)
+    if not dest.is_file():
+        raise FileNotFoundError(name)
+    marker.unlink()
+
+
 class ArchiveStore:
     def __init__(self, root, target, run, log):
         self.root = Path(root)
@@ -70,10 +96,17 @@ class ArchiveStore:
                     result.stdout.split()[:1] == [item["hashes"]["sha256"]])
 
     def publish(self, file, kind, partial):
-        self.entries[file.name] = dict(kind=kind, partial=partial, target=self.target,
-                                       created=time.time(), size=file.stat().st_size,
-                                       hashes=digests(file), state="pending")
-        save_json(self.path, self.entries)
+        item = dict(kind=kind, partial=partial, target=self.target,
+                    created=time.time(), size=file.stat().st_size, state="pending")
+        if file.parent == self.root:
+            self.entries[file.name] = dict(item, hashes=digests(file))
+            save_json(self.path, self.entries)
+        else:
+            with file.open("rb") as stream:
+                os.fsync(stream.fileno())
+            save_json(file.parent / ".ready.json", dict(item, name=file.name))
+            finish_handoff(self.root, file.parent)
+            self.entries = json.loads(self.path.read_text())
         return self.upload(file.name)
 
     def upload(self, name):

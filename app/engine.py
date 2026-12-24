@@ -434,9 +434,7 @@ class BackupEngine:
         subprocess.run(["7z", "t", str(archive)], input=self.backup_password + "\n",
                        text=True, capture_output=True, check=True, timeout=3600)
         source.unlink()
-        dest = Path(self.backup_root) / name
-        archive.replace(dest)
-        return dest
+        return archive
 
     def _portainer(self, stage, store):
         check_space(self.backup_root, [])

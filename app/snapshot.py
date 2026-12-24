@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
-from app.archives import save_json
+from app.archives import finish_handoff, save_json
 
 
 def roots(paths):
@@ -104,6 +104,8 @@ class Job:
             raise ValueError("Invalid staging directory")
         stage = self.root / name
         if stage.exists():
+            finish_handoff(self.root, stage)
+            finish_handoff(self.root, stage / "portainer")
             shutil.rmtree(stage)
         if not self.data["ids"]:
             self.path.unlink(missing_ok=True)
