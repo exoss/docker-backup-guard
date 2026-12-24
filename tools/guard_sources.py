@@ -40,9 +40,16 @@ def discover(allowed, private):
             if raw in EXCLUDED or raw.startswith(("/proc/", "/sys/", "/dev/", "/run/")):
                 continue
             path = Path(raw)
-            volume = (mount["Type"] == "volume" and path.parent.parent == VOLUMES
-                      and path.parent.name == mount["Name"] and path.name == "_data")
-            if not volume and not any(root in path.parents for root in allowed):
+            if not path.is_absolute() or path.anchor != "/" or path == Path("/"):
+                raise ValueError(f"{name}: invalid source: {path}")
+            volume = mount["Type"] == "volume"
+            if volume and (path.parent.name != mount["Name"] or path.name != "_data"):
+                raise ValueError(f"{name}: unsupported volume layout: {path}")
+            # Never grant a parent of the Docker state tree or the tree itself.
+            data_path = VOLUMES in path.parents and path.relative_to(VOLUMES).parts[1:2] == ("_data",)
+            if path in VOLUMES.parents or (VOLUMES.parent in path.parents and not data_path):
+                raise ValueError(f"{name}: Docker internal path: {path}")
+            if allowed and not volume and not any(root in path.parents for root in allowed):
                 raise ValueError(f"{name}: source outside approved directories: {path}")
             if any(p == path or p in path.parents or path in p.parents for p in private):
                 raise ValueError(f"{name}: source overlaps Guard storage")
@@ -69,7 +76,9 @@ def reconcile(args):
     allowed = [p.resolve(strict=True) for p in args.allow_root]
     if Path("/") in allowed:
         raise ValueError("Refusing host root")
-    mounts = discover(allowed, [p.resolve() for p in storage.values()])
+    private = [p.resolve() for p in storage.values()]
+    private.extend([base, target, base.parent / "migration", base.parent / ".env"])
+    mounts = discover(allowed, private)
     content = json.dumps({"services": {SERVICE: {"volumes": mounts}}}, indent=2) + "\n"
     if target.is_symlink() or (target.exists() and not target.read_text().startswith("# guard-sources\n")):
         raise ValueError(f"Refusing to overwrite unmanaged {target}")
@@ -119,7 +128,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-p", "--project", required=True)
     parser.add_argument("-f", "--file", type=Path, default=Path("docker-compose.yml"))
-    parser.add_argument("--allow-root", type=Path, action="append", default=[])
+    parser.add_argument("--allow-root", type=Path, action="append", default=[],
+                        help="Optionally restrict bind sources to descendants of these directories")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--prepare", action="store_true", help="write only, before first startup")
     try:

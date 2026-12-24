@@ -101,7 +101,7 @@ The Docker build installs the Python 3.12 lock with hashes. Update `requirements
 ## ⚙️ Configuration
 
 ### Label Your Containers
-Add the label to each service you want to back up in its own Compose file or in Portainer. With the [source timer](docs/AUTOMATIC_SOURCES.md), this label is enough for approved paths. Without it, grant the backup container access to the matching sources separately.
+Add the label to each service you want to back up in its own Compose file or in Portainer. With the [source timer](docs/AUTOMATIC_SOURCES.md), this label automatically selects local bind mounts and Docker volumes wherever application data lives. Only selected sources are mounted read-only. Without it, grant the backup container access to the matching sources separately.
 
 ```yaml
 services:

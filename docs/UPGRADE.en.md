@@ -10,10 +10,10 @@ The commands below assume Linux, Docker Compose, the stock v1.3.0 project direct
 
 The original v2.1.0 tag only supports the manual instructions below. For the new helpers, use this checkout as `../guard-2.1.0` and skip the clone command. Export the Portainer Stack and variables first. Check the [project name and host paths](AUTOMATIC_SOURCES.md). Run the updated pinning script with your original Compose project. It checks the image version label. If `latest` already moved, save the current deployment separately and recover the original image by verified digest or from an independent archive. Never label the new image as a rollback copy.
 
-After steps 1 and 2, the following command replaces the two offline commands in step 3 for installations with an existing key. Set the actual project and approved roots. Pass any custom `GUARD_OLD_ENV` and `GUARD_OLD_RCLONE` values explicitly through `sudo env`.
+After steps 1 and 2, the following command replaces the two offline commands in step 3 for installations with an existing key. Set the actual project name. Pass any custom `GUARD_OLD_ENV` and `GUARD_OLD_RCLONE` values explicitly through `sudo env`.
 
 ```sh
-sudo env COMPOSE_PROJECT_NAME=docker-backup-guard bash ../guard-2.1.0/tools/prepare_upgrade.sh --allow-root /opt
+sudo env COMPOSE_PROJECT_NAME=docker-backup-guard bash ../guard-2.1.0/tools/prepare_upgrade.sh
 ```
 
 The helper checks and applies migration offline, generates read-only mounts, then tests Portainer API access, Gotify TLS and remote listing from a separate container. It leaves Guard stopped. A failed probe leaves migrated settings in place. Correct the endpoint, certificate or DNS mapping and retry. A reverse proxy may require an explicit `extra_hosts` mapping to resolve its certificate hostname locally. Finish login setup and [install the timer](AUTOMATIC_SOURCES.md#install) instead of entering sources manually. Disable the timer before rollback.

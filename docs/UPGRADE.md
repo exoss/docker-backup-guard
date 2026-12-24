@@ -6,10 +6,10 @@
 
 İlk v2.1.0 etiketinde yeni yardımcı araçlar yok. Bu çalışma kopyasını `../guard-2.1.0` olarak kullanın. Portainer Stack dosyasını ve değişkenlerini dışa aktarın. [Proje adını ve sunucudaki yolları](AUTOMATIC_SOURCES.md#türkçe) doğrulayın. Güncel sabitleme aracı imajın sürüm etiketini kontrol eder. `latest` zaten değişmişse mevcut kurulumu ayrı saklayın. Doğrulanmış eski imajı özet kimliğiyle veya önceden alınmış arşivden bulun.
 
-Eski kurulumu koruyup durdurduktan ve yeni dosyaları yerleştirdikten sonra mevcut anahtarınız varsa çevrimdışı `check` ve `apply` komutlarının yerine aşağıdaki komutu kullanabilirsiniz. Proje adını ve izin verilen dizinleri uyarlayın. Özel `GUARD_OLD_ENV` ve `GUARD_OLD_RCLONE` değerlerini de `sudo env` ile geçirin.
+Eski kurulumu koruyup durdurduktan ve yeni dosyaları yerleştirdikten sonra mevcut anahtarınız varsa çevrimdışı `check` ve `apply` komutlarının yerine aşağıdaki komutu kullanabilirsiniz. Proje adını uyarlayın. Özel `GUARD_OLD_ENV` ve `GUARD_OLD_RCLONE` değerlerini de `sudo env` ile geçirin.
 
 ```sh
-sudo env COMPOSE_PROJECT_NAME=docker-backup-guard bash ../guard-2.1.0/tools/prepare_upgrade.sh --allow-root /opt
+sudo env COMPOSE_PROJECT_NAME=docker-backup-guard bash ../guard-2.1.0/tools/prepare_upgrade.sh
 ```
 
 Araç geçişi çevrimdışı yapar, kaynak bağlantılarını üretir ve ayrı bir konteynerden Portainer API erişimini, Gotify sertifikasını ve uzak dizin listesini denetler. Guard kapalı kalır. Kontrol başarısız olursa aktarılan ayarlar korunur. Adresi, sertifikayı veya DNS kaydını düzeltip tekrarlayın. Yerel ters proxy için sertifikadaki alan adını `extra_hosts` ile eşleştirmek gerekebilir. Panel girişini hazırlayıp elle kaynak eklemek yerine [zamanlayıcıyı kurun](AUTOMATIC_SOURCES.md#türkçe). Geri dönüşten önce zamanlayıcıyı kapatın.
