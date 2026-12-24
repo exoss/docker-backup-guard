@@ -1,6 +1,7 @@
 import time
 from threading import Thread
 from app.healthcheck import MARKER
+from app.security import decrypt_value
 import schedule
 import os
 import logging
@@ -10,7 +11,7 @@ import urllib.parse
 import urllib3
 import warnings
 from dotenv import load_dotenv
-from app.config import get_env_bool
+from app.config import get_env_bool, require_success
 from app.engine import BackupEngine
 from app.restic import Restic
 from app.snapshot import Job
@@ -92,20 +93,20 @@ def send_heartbeat(url):
     This runs independently of the backup job to signal 'System is Alive'.
     """
     try:
-        target = os.getenv("HEALTHCHECK_URL", "").strip()
+        target = decrypt_value(os.getenv("HEALTHCHECK_URL", "")).strip()
         if target and target.split("?")[0].rstrip("/") == url.split("?")[0].rstrip("/"):
             logger.warning("Use separate heartbeat and backup monitors")
             return
         verify_ssl = get_env_bool("VERIFY_SSL", True)
         if verify_ssl:
-            response = _heartbeat_session.get(url, timeout=10, verify=True)
+            response = _heartbeat_session.get(url, timeout=10, allow_redirects=False, verify=True)
         else:
             with warnings.catch_warnings():
                 warnings.simplefilter(
                     "ignore", urllib3.exceptions.InsecureRequestWarning
                 )
-                response = _heartbeat_session.get(url, timeout=10, verify=False)
-        response.raise_for_status()
+                response = _heartbeat_session.get(url, timeout=10, allow_redirects=False, verify=False)
+        require_success(response)
     except Exception as e:
         logger.warning("Heartbeat failed")
 
@@ -141,7 +142,7 @@ def scheduler_loop():
                 mtime = 0
 
             if mtime != last_env_mtime:
-                load_dotenv(dotenv_path=env_path, override=True)
+                load_dotenv(dotenv_path=env_path, interpolate=False, override=True)
                 last_env_mtime = mtime
             
             # 2. Read Backup Settings
@@ -149,7 +150,7 @@ def scheduler_loop():
             backup_time = os.getenv("SCHEDULE_TIME", "03:00")
             
             # 3. Read Heartbeat Settings
-            hb_url = os.getenv("HEARTBEAT_URL", "").strip()
+            hb_url = decrypt_value(os.getenv("HEARTBEAT_URL", "")).strip()
             try:
                 hb_interval = int(os.getenv("HEARTBEAT_INTERVAL", "0"))
             except ValueError:

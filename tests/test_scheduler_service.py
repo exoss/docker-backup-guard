@@ -69,7 +69,7 @@ class TestSchedulerService(unittest.TestCase):
 
         send_heartbeat("http://example.com/heartbeat")
 
-        mock_get.assert_called_once_with("http://example.com/heartbeat", timeout=10, verify=True)
+        mock_get.assert_called_once_with("http://example.com/heartbeat", timeout=10, allow_redirects=False, verify=True)
         response.raise_for_status.assert_called_once()
         self.assertFalse(mock_warning.called)
 
@@ -83,7 +83,7 @@ class TestSchedulerService(unittest.TestCase):
 
         send_heartbeat("https://example.com/heartbeat")
 
-        mock_get.assert_called_once_with("https://example.com/heartbeat", timeout=10, verify=False)
+        mock_get.assert_called_once_with("https://example.com/heartbeat", timeout=10, allow_redirects=False, verify=False)
         response.raise_for_status.assert_called_once()
         self.assertFalse(mock_warning.called)
 
@@ -96,7 +96,7 @@ class TestSchedulerService(unittest.TestCase):
 
         send_heartbeat("http://example.com/missing")
 
-        mock_get.assert_called_once_with("http://example.com/missing", timeout=10, verify=True)
+        mock_get.assert_called_once_with("http://example.com/missing", timeout=10, allow_redirects=False, verify=True)
         mock_warning.assert_called_once()
         self.assertEqual("Heartbeat failed", mock_warning.call_args[0][0])
 

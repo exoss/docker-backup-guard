@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 WORKDIR /app
 
 ARG TARGETARCH
@@ -19,7 +19,7 @@ RUN set -eu; \
     chmod 755 /usr/local/bin/rclone; rm /tmp/rclone.zip; rclone version
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --only-binary=:all: --require-hashes --no-cache-dir -r requirements.txt
 
 # Verify the release asset before decompressing the Restic binary.
 RUN set -eu; \
@@ -33,7 +33,8 @@ RUN set -eu; \
     python -c "import bz2, shutil, sys; shutil.copyfileobj(bz2.open('/tmp/restic.bz2'), sys.stdout.buffer)" > /usr/local/bin/restic; \
     chmod 755 /usr/local/bin/restic; rm /tmp/restic.bz2; restic version
 
-ENV PYTHONPATH=/app
+ENV PYTHONPATH=/app BACKUP_GUARD_KEY_FILE=/run/guard-keys/secret.key
+COPY .streamlit/config.toml .streamlit/config.toml
 COPY app/ app/
 COPY main.py entrypoint.sh ./
 RUN chmod +x entrypoint.sh

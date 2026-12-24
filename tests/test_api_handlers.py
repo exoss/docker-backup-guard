@@ -99,3 +99,17 @@ class TestAPIHandlers(unittest.TestCase):
                 APIHandler.test_gotify_connection("https://example.invalid", "sample", verify_ssl=verify)
                 self.assertIs(session.return_value.get.call_args.kwargs["verify"], verify)
                 self.assertIs(session.return_value.post.call_args.kwargs["verify"], verify)
+
+
+class RedirectPolicy(unittest.TestCase):
+    @patch("app.api_handlers.requests.exceptions.HTTPError", OSError)
+    @patch("app.api_handlers.requests.exceptions.RequestException", OSError)
+    def test_service_calls_disable_redirects(self):
+        from app.api_handlers import APIHandler
+        with patch.object(APIHandler, "_get_session") as session:
+            session.return_value.get.return_value.status_code = 302
+            session.return_value.post.return_value.status_code = 307
+            self.assertFalse(APIHandler.test_portainer_connection("https://example.invalid", "sample"))
+            self.assertFalse(APIHandler.test_gotify_connection("https://example.invalid", "sample"))
+            for method in (session.return_value.get, session.return_value.post):
+                self.assertIs(method.call_args.kwargs["allow_redirects"], False)
