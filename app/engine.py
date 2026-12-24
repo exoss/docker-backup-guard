@@ -112,15 +112,21 @@ class BackupEngine:
             result = subprocess.run(
                 cmd, capture_output=True, text=True, timeout=timeout
             )
-            for line in (result.stderr or "").splitlines():
-                if result.returncode or re.search("retry|attempt|error", line, re.I):
-                    self._log("rclone: " + re.sub(r"(?i)(?:https?://|[^ ]*(?:token|secret|password|key)=)\S+", "[redacted]", line), "WARNING")
+            self._log_rclone(result.stderr, result.returncode)
             return result
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as exc:
+            self._log_rclone(exc.stderr, True)
             self._log(f"Rclone {args[0]} timed out after {timeout}s", "ERROR")
         except OSError:
             self._log("Rclone execution failed", "ERROR")
         return None
+
+    def _log_rclone(self, stderr, failed):
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode(errors="replace")
+        for line in (stderr or "").splitlines():
+            if failed or re.search("retry|attempt|error", line, re.I):
+                self._log("rclone: " + re.sub(r"(?i)(?:https?://|[^ ]*(?:token|secret|password|key)=)\S+", "[redacted]", line), "WARNING")
 
     def _log(self, message, level="INFO"):
         """Simple logging function wrapper around logging module"""
@@ -267,7 +273,7 @@ class BackupEngine:
         # Performance optimization: use Docker API server-side filtering
         # instead of fetching all containers and filtering client-side.
         for container in self.client.containers.list(
-            filters={"label": "backup.enable=true"}
+            all=True, filters={"label": "backup.enable=true"}
         ):
             # Check if it is Portainer
             if self._is_portainer(container):
@@ -315,11 +321,15 @@ class BackupEngine:
         msg = f"{kind}: {status} " + ", ".join(issues)
         self._log(msg, "INFO" if status == "success" else "ERROR")
         try:
-            APIHandler().send_gotify_notification(
+            delivered = APIHandler().send_gotify_notification(
                 "Docker Backup Guard", msg, priority=5 if status == "success" else 9
             )
         except Exception:
+            delivered = False
+        if not delivered:
             self._log("Notification delivery failed", "WARNING")
+            if status != "success" and kind != "full":
+                self._send_healthcheck("failure")
 
     def _process_group_backup(self, job, members, paths, tree, timeout, result):
         sources = roots(p for c in members for p in paths[c.id])
@@ -378,7 +388,11 @@ class BackupEngine:
         for container in candidates:
             try:
                 container.reload()
-                paths[container.id] = roots(self.get_container_volumes(container))
+                sources = self.get_container_volumes(container)
+                for source in sources:
+                    if os.path.islink(source):
+                        result.errors.append(f"Symlink mount: {source}")
+                paths[container.id] = roots(p for p in sources if not os.path.islink(p))
                 if not paths[container.id]:
                     result.errors.append(f"No volumes: {container.name}")
             except Exception:
@@ -447,8 +461,11 @@ class BackupEngine:
                 shutil.rmtree(folder)
                 self._notify("recovery", "removed abandoned staging", [folder.name])
         if kind:
-            self._state(kind, "failed", issues=["Interrupted"])
-            self._notify(kind, "interrupted; recovery completed")
+            issues = ["Interrupted"]
+            issues.extend("Missing container " + cid for cid in job.removed)
+            issues.extend("Restart pending " + cid for cid in job.unresolved)
+            self._state(kind, "failed", issues=issues)
+            self._notify(kind, "interrupted", issues)
             if kind == "full":
                 self._send_healthcheck("failure")
 
@@ -474,14 +491,20 @@ class BackupEngine:
             with Job(self.backup_root) as job:
                 self._recover(job)
                 try:
-                    return self._execute(job, kind, container_id, progress, lang)
-                except Exception as exc:
+                    stage = job.begin(kind)
+                    return self._execute(job, stage, kind, container_id, progress, lang)
+                except BaseException as exc:
                     reason = str(exc) if type(exc) is RuntimeError else type(exc).__name__
                     self._notify(kind, "failed", [reason])
                     if kind == "full":
                         self._send_healthcheck("failure")
                     self._state(kind, "failed", issues=[reason])
+                    if not isinstance(exc, Exception):
+                        raise
                     return False
+                finally:
+                    if hasattr(job, "data"):
+                        job.finish()
         except BlockingIOError:
             self._notify(kind, "busy")
             if progress:
@@ -492,7 +515,7 @@ class BackupEngine:
                 self._send_healthcheck("failure")
         return False
 
-    def _execute(self, job, kind, container_id, progress, lang):
+    def _execute(self, job, stage, kind, container_id, progress, lang):
         self._state(kind, "running")
         self.backup_password = decrypt_value(os.getenv("BACKUP_PASSWORD"))
         if not self.backup_password:
@@ -504,34 +527,30 @@ class BackupEngine:
         failed = store.retry()
         if failed:
             self._notify("pending", "retry failed", failed)
-        stage = job.begin(kind)
-        issues = []
+        issues = ["Restart pending " + cid for cid in job.unresolved]
         count = 0
         completed = []
-        try:
-            if kind == "portainer":
-                size = self._portainer(stage, store)
-            else:
-                if kind == "full" and self.portainer_api_configured:
-                    try:
-                        portainer_size = self._portainer(stage, store)
-                    except Exception:
-                        self._state("portainer", "failed")
-                        issues.append("Portainer")
-                        self._notify("portainer", "failed")
-                    else:
-                        self._state("portainer", "success", portainer_size)
-                        completed.append("portainer")
-                source, missing, count = self._snapshot(job, stage, container_id, progress, lang)
-                issues.extend(missing)
-                if progress:
-                    progress(get_text(lang, "progress_compressing"))
-                archive = self._pack(source, kind, bool(issues))
-                size = archive.stat().st_size
-                if not store.publish(archive, kind, bool(issues)):
-                    raise RuntimeError("Upload or verification failed")
-        finally:
-            job.finish()
+        if kind == "portainer":
+            size = self._portainer(stage, store)
+        else:
+            if kind == "full" and self.portainer_api_configured:
+                try:
+                    portainer_size = self._portainer(stage, store)
+                except Exception:
+                    self._state("portainer", "failed")
+                    issues.append("Portainer")
+                    self._notify("portainer", "failed")
+                else:
+                    self._state("portainer", "success", portainer_size)
+                    completed.append("portainer")
+            source, missing, count = self._snapshot(job, stage, container_id, progress, lang)
+            issues.extend(missing)
+            if progress:
+                progress(get_text(lang, "progress_compressing"))
+            archive = self._pack(source, kind, bool(issues))
+            size = archive.stat().st_size
+            if not store.publish(archive, kind, bool(issues)):
+                raise RuntimeError("Upload or verification failed")
         status = "partial" if issues else "success"
         self._state(kind, status, size, count, issues)
         self._notify(kind, status, issues)

@@ -71,6 +71,8 @@ class Job:
     def __init__(self, root):
         self.root = Path(root)
         self.path = self.root / "active_job.json"
+        self.unresolved = []
+        self.removed = []
 
     def __enter__(self):
         self.lock = (self.root / ".backup.lock").open("a")
@@ -86,14 +88,14 @@ class Job:
 
     def begin(self, kind):
         name = "temp_" + uuid4().hex
-        self.data = {"kind": kind, "stage": name, "ids": []}
+        self.data = {"kind": kind, "stage": name, "ids": self.unresolved.copy()}
         save_json(self.path, self.data)
         stage = self.root / name
         stage.mkdir(mode=0o700)
         return stage
 
     def remember(self, ids):
-        self.data["ids"] = list(ids)
+        self.data["ids"] = sorted(set(self.unresolved).union(ids))
         save_json(self.path, self.data)
 
     def finish(self):
@@ -116,10 +118,12 @@ class Job:
                 container = client.containers.get(cid)
                 if container.status != "running":
                     container.start()
-            except Exception:
-                failed.append(cid)
-        self.remember(failed)
+            except Exception as exc:
+                if getattr(exc, "status_code", None) == 404:
+                    self.removed.append(cid)
+                else:
+                    failed.append(cid)
+        self.unresolved = failed
+        self.remember([])
         self.finish()
-        if failed:
-            raise RuntimeError("Restart failed: " + ", ".join(failed))
         return self.data["kind"]

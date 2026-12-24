@@ -100,6 +100,7 @@ class TestWorkflow(unittest.TestCase):
 
     @patch("app.engine.ArchiveStore")
     def test_partial(self, store):
+        store.return_value.retry.return_value = []
         good = self.root / "good"
         good.write_text("test")
         self.engine.get_container_volumes.return_value += [str(good)]
@@ -171,3 +172,97 @@ class TestWorkflow(unittest.TestCase):
         with patch.dict(os.environ, BACKUP_PASSWORD=""):
             self.failure()
         self.c.stop.assert_not_called()
+
+    @unittest.skipUnless(shutil.which("7z"), "requires 7z")
+    def test_hash_mismatch_then_verified_retry(self):
+        import hashlib
+        objects = {}
+        mismatch = True
+        def remote(args, **kwargs):
+            if args[0] == "copyto":
+                objects[args[2]] = Path(args[1]).read_bytes()
+                return Mock(returncode=0)
+            self.assertEqual(args[0], "lsjson")
+            data = objects[args[-1]]
+            digest = "wrong" if mismatch else hashlib.sha256(data).hexdigest()
+            return Mock(returncode=0, stdout=json.dumps({
+                "Size": len(data), "Hashes": {"SHA-256": digest}}))
+        self.engine._run_rclone.side_effect = remote
+        (self.source / "config").write_bytes(os.urandom(120))
+        self.failure()
+        self.assertNotIn("last_success", self.state())
+        mismatch = False
+        self.assertTrue(self.engine.perform_backup())
+        self.assertEqual(len(objects), 2)
+        self.assertFalse(list(self.output.glob("*.7z")))
+        self.assertEqual(self.state()["last_status"], "success")
+        self.engine._send_healthcheck.assert_called_with("success")
+
+    def test_includes_stopped_candidates(self):
+        self.engine.client.containers.list.return_value = [self.c]
+        self.assertEqual(BackupEngine.get_backup_candidates(self.engine), [self.c])
+        self.assertTrue(self.engine.client.containers.list.call_args.kwargs["all"])
+
+    def test_ui_cancel_records_failure(self):
+        class Cancel(BaseException):
+            pass
+        with self.assertRaises(Cancel):
+            self.engine.perform_backup(progress_callback=Mock(side_effect=Cancel))
+        self.assertEqual(self.state()["last_status"], "failed")
+        self.engine._send_healthcheck.assert_called_with("failure")
+
+    @patch("app.engine.ArchiveStore")
+    def test_retry_is_journaled(self, store):
+        def retry():
+            self.assertTrue((self.output / "active_job.json").exists())
+            return []
+        store.return_value.retry.side_effect = retry
+        with patch.object(self.engine, "_pack", return_value=self.source):
+            self.assertTrue(self.engine.perform_backup())
+        store.return_value.prune.assert_called_once_with("full")
+
+    def test_symlink_mount_root(self):
+        link = self.root / "alias"
+        link.symlink_to(self.source)
+        self.engine.get_container_volumes.return_value = [str(link)]
+        self.failure()
+        self.c.stop.assert_not_called()
+
+    def test_removed_container_does_not_block_recovery(self):
+        with Job(self.output) as job:
+            job.begin("full")
+            job.remember(["old"])
+        exc = RuntimeError()
+        exc.status_code = 404
+        self.engine.client.containers.get.side_effect = exc
+        self.engine.recover_interrupted()
+        self.assertFalse((self.output / "active_job.json").exists())
+        self.api.send_gotify_notification.assert_called()
+
+    def test_retry_restart_does_not_block_other_groups(self):
+        with Job(self.output) as job:
+            job.begin("full")
+            job.remember(["old"])
+        self.engine.client.containers.get.side_effect = OSError
+        with patch("app.engine.ArchiveStore") as store, patch.object(self.engine, "_pack", return_value=self.source):
+            store.return_value.retry.return_value = []
+            self.assertFalse(self.engine.perform_backup())
+            store.return_value.publish.assert_called_once()
+            store.return_value.prune.assert_not_called()
+        self.assertEqual(self.state()["last_status"], "partial")
+        self.assertIn("old", json.loads((self.output / "active_job.json").read_text())["ids"])
+
+    def test_notification_unavailable_falls_back(self):
+        self.api.send_gotify_notification.return_value = False
+        with patch.dict(os.environ, BACKUP_PASSWORD=""):
+            self.assertFalse(self.engine.perform_portainer_backup())
+        self.engine._send_healthcheck.assert_called_with("failure")
+
+    @patch("app.engine.subprocess.run")
+    def test_timeout_logs_redacted_retry(self, run):
+        self.engine.rclone_config = str(self.source)
+        run.side_effect = subprocess.TimeoutExpired([], 2, stderr=b"retry https://example.invalid/path")
+        BackupEngine._run_rclone(self.engine, ["copyto"])
+        logs = str(self.engine._log.call_args_list)
+        self.assertIn("retry", logs)
+        self.assertNotIn("example.invalid", logs)
