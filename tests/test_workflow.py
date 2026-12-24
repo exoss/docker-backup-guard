@@ -57,6 +57,30 @@ class TestWorkflow(unittest.TestCase):
         self.assertGreaterEqual(self.api.send_gotify_notification.call_args.kwargs["priority"], 8)
         self.assertFalse(list(self.output.glob("temp_*")))
 
+    @patch("app.engine.ArchiveStore")
+    def test_external_link_keeps_other_files_in_partial_archive(self, store):
+        store.return_value.retry.return_value = []
+        store.return_value.publish.side_effect = lambda path, *_: path.rename(self.output / path.name)
+        link = self.source / "localtime"
+        link.symlink_to("/usr/share/zoneinfo/Europe/Berlin")
+        (self.source / "document").write_text("kept")
+        self.assertFalse(self.engine.perform_backup())
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(self.state()["last_status"], "partial")
+        self.assertIn("localtime", self.state()["issues"][0])
+        store.return_value.prune.assert_not_called()
+        original, _, partial = store.return_value.publish.call_args.args
+        archive = self.output / original.name
+        self.assertTrue(partial)
+        self.assertTrue(archive.name.startswith("Partial_"))
+        from app.recovery import Recovery
+        result = Recovery(self.engine).prepare(archive.name, False, self.password)
+        meta = json.loads((result / "restore_map.json").read_text())
+        self.assertEqual(meta["capture"], "partial")
+        folder = result / "hostfs" / str(self.source).lstrip("/")
+        self.assertFalse(os.path.lexists(folder / "localtime"))
+        self.assertEqual((folder / "document").read_text(), "kept")
+
     def test_bad_key(self):
         with patch.dict(os.environ, BACKUP_PASSWORD="ENC(invalid)"), patch("app.security._get_key", side_effect=ValueError):
             self.failure()
@@ -220,6 +244,16 @@ class TestWorkflow(unittest.TestCase):
         with patch.object(self.engine, "_pack", return_value=self.source):
             self.assertTrue(self.engine.perform_backup())
         store.return_value.prune.assert_called_once_with("full")
+
+    def test_mount_replaced_on_shutdown(self):
+        def replace_mount():
+            original = self.source.rename(self.root / "original")
+            self.source.symlink_to(original)
+
+        self.c.stop.side_effect = replace_mount
+        self.failure()
+        self.c.start.assert_called_once()
+        self.engine._run_rclone.assert_not_called()
 
     def test_symlink_mount_root(self):
         link = self.root / "alias"

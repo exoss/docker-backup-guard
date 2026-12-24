@@ -99,6 +99,12 @@ class LiveRestore:
         return sorted(active, key=lambda pair: (order.index(pair[0]) if pair[0] in order
                                                 else len(order), pair[0]))
 
+    def target_state(self, host):
+        dest = self.destination(host)
+        info = dest.stat()
+        return dict(target_inode=[info.st_dev, info.st_ino], target_hash=tree_hash(dest),
+                    target_metadata=[info.st_mode, info.st_uid, info.st_gid, info.st_mtime_ns])
+
     def preview(self, result):
         meta = verify(result)
         info = json.loads((result / "result.json").read_text())
@@ -124,7 +130,7 @@ class LiveRestore:
             size = int(subprocess.check_output(["du", "-sb", "--", str(src)]).split()[0])
             space(dest.parent, size)
             changes.append(dict(source=source, host=host, bytes=size,
-                                target_inode=[dest.stat().st_dev, dest.stat().st_ino]))
+                                **self.target_state(host)))
         plan = dict(result=result.name, archive=info["name"], map=digest(result / "restore_map.json"),
                     changes=changes, restart=self.inventory(), config=fingerprint(self.config))
         plan["confirm"] = fingerprint(plan)[:16]
@@ -225,6 +231,11 @@ class LiveRestore:
                 data["status"] = "switching"
                 save_json(self.journal, data)
                 self.stop(data)
+                # Shutdown can flush new writes. Check every mount before the first swap.
+                for row in data["changes"]:
+                    state = self.target_state(row["host"])
+                    if any(row[key] != value for key, value in state.items()):
+                        raise ValueError("Plan changed during shutdown")
                 for row in data["changes"]:
                     dest, new, old = self.paths(row, data["run"])
                     move(dest, old)

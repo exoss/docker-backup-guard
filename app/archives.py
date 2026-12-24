@@ -133,6 +133,14 @@ class ArchiveStore:
                 failed.append(name)
         return failed
 
+    def _confirmed_absent(self, name):
+        # A previous delete may have succeeded before the index could be saved.
+        listing = self.run(["lsjson", self.remote("")], timeout=self.timeout)
+        if not listing or listing.returncode:
+            return False
+        items = json.loads(listing.stdout)
+        return isinstance(items, list) and all(item["Name"] != name for item in items)
+
     def prune(self, kind):
         days = int(os.getenv("RETENTION_DAYS", "7"))
         keep = max(1, int(os.getenv("MIN_KEEP_BACKUPS", "2")))
@@ -151,7 +159,10 @@ class ArchiveStore:
                 raise RuntimeError("Retention suspended: protected archive not verified")
         for name in expired:
             result = self.run(["deletefile", self.remote(name)], timeout=self.timeout)
-            if not result or result.returncode:
+            # rclone exit 4 can also indicate a directory, so confirm by listing.
+            if not result or result.returncode not in (0, 4):
+                raise RuntimeError("Remote cleanup failed")
+            if result.returncode == 4 and not self._confirmed_absent(name):
                 raise RuntimeError("Remote cleanup failed")
             del self.entries[name]
             save_json(self.path, self.entries)
