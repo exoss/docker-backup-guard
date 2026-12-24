@@ -1,4 +1,6 @@
 import time
+from threading import Thread
+from app.healthcheck import MARKER
 import schedule
 import os
 import logging
@@ -29,8 +31,25 @@ logger = logging.getLogger("Scheduler")
 def run_backup_job():
     logger.info("⏰ Scheduled Backup Started.")
     # Initialize Engine and Perform Backup
-    engine = BackupEngine()
-    engine.perform_backup()
+    try:
+        engine = BackupEngine()
+        engine.perform_backup()
+    except Exception as exc:
+        logger.error("Scheduled backup failed (%s)", type(exc).__name__)
+
+_worker = None
+
+
+def start_backup_job():
+    """Only the scheduler loop dispatches jobs. Job also locks across processes."""
+    global _worker
+    if _worker and _worker.is_alive():
+        logger.warning("Previous scheduled backup still running")
+        return None
+    _worker = Thread(target=run_backup_job, name="scheduled-backup", daemon=True)
+    _worker.start()
+    return _worker
+
 
 def _prepare_heartbeat_url(url):
     """Pre-calculate the final heartbeat URL with status/msg query parameters.
@@ -45,7 +64,7 @@ def _prepare_heartbeat_url(url):
             parsed = urllib.parse.urlparse(url)
             query = urllib.parse.parse_qs(parsed.query)
             query['status'] = ['up']
-            query['msg'] = ['System Idle - Waiting for Schedule']
+            query['msg'] = ['Scheduler running']
             new_query = urllib.parse.urlencode(query, doseq=True)
             return urllib.parse.urlunparse(parsed._replace(query=new_query))
         except Exception:
@@ -59,7 +78,11 @@ def send_heartbeat(url):
     This runs independently of the backup job to signal 'System is Alive'.
     """
     try:
-        verify_ssl = get_env_bool("VERIFY_SSL", False)
+        target = os.getenv("HEALTHCHECK_URL", "").strip()
+        if target and target.split("?")[0].rstrip("/") == url.split("?")[0].rstrip("/"):
+            logger.warning("Use separate heartbeat and backup monitors")
+            return
+        verify_ssl = get_env_bool("VERIFY_SSL", True)
         if verify_ssl:
             response = _heartbeat_session.get(url, timeout=10, verify=True)
         else:
@@ -130,7 +153,7 @@ def scheduler_loop():
                 
                 # --- Setup Backup Job ---
                 if enabled:
-                    schedule.every().day.at(backup_time).do(run_backup_job)
+                    schedule.every().day.at(backup_time).do(start_backup_job)
                     logger.info(f"📅 Backup Scheduled for {backup_time}")
                 else:
                     logger.info("⏸️ Backup Schedule Disabled.")
@@ -155,11 +178,12 @@ def scheduler_loop():
             # 5. Run Pending Jobs
             schedule.run_pending()
             
+            MARKER.touch()
             # Sleep to prevent high CPU usage
             time.sleep(10)
             
         except Exception as e:
-            logger.error(f"Scheduler Loop Error: {e}")
+            logger.error("Scheduler loop failed (%s)", type(e).__name__)
             time.sleep(60)
 
 if __name__ == "__main__":

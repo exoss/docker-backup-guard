@@ -21,12 +21,12 @@ class TestSchedulerService(unittest.TestCase):
 
     def test_prepare_heartbeat_url_push_valid(self):
         url = "http://uptime.kuma/api/push/xyz"
-        expected_url = "http://uptime.kuma/api/push/xyz?status=up&msg=System+Idle+-+Waiting+for+Schedule"
+        expected_url = "http://uptime.kuma/api/push/xyz?status=up&msg=Scheduler+running"
         self.assertEqual(_prepare_heartbeat_url(url), expected_url)
 
     def test_prepare_heartbeat_url_push_with_existing_query(self):
         url = "http://uptime.kuma/api/push/xyz?foo=bar"
-        expected_url = "http://uptime.kuma/api/push/xyz?foo=bar&status=up&msg=System+Idle+-+Waiting+for+Schedule"
+        expected_url = "http://uptime.kuma/api/push/xyz?foo=bar&status=up&msg=Scheduler+running"
         self.assertEqual(_prepare_heartbeat_url(url), expected_url)
 
     @patch('urllib.parse.urlparse', side_effect=Exception("Mocked parse exception"))
@@ -52,11 +52,11 @@ class TestSchedulerService(unittest.TestCase):
 
         send_heartbeat("http://example.com/heartbeat")
 
-        mock_get.assert_called_once_with("http://example.com/heartbeat", timeout=10, verify=False)
+        mock_get.assert_called_once_with("http://example.com/heartbeat", timeout=10, verify=True)
         response.raise_for_status.assert_called_once()
         self.assertFalse(mock_warning.called)
 
-    @patch('app.scheduler_service.get_env_bool', return_value=True)
+    @patch('app.scheduler_service.get_env_bool', return_value=False)
     @patch('app.scheduler_service.logger.warning')
     @patch('app.scheduler_service._heartbeat_session.get')
     def test_send_heartbeat_respects_verify_ssl(self, mock_get, mock_warning, _mock_get_env_bool):
@@ -66,7 +66,7 @@ class TestSchedulerService(unittest.TestCase):
 
         send_heartbeat("https://example.com/heartbeat")
 
-        mock_get.assert_called_once_with("https://example.com/heartbeat", timeout=10, verify=True)
+        mock_get.assert_called_once_with("https://example.com/heartbeat", timeout=10, verify=False)
         response.raise_for_status.assert_called_once()
         self.assertFalse(mock_warning.called)
 
@@ -79,9 +79,46 @@ class TestSchedulerService(unittest.TestCase):
 
         send_heartbeat("http://example.com/missing")
 
-        mock_get.assert_called_once_with("http://example.com/missing", timeout=10, verify=False)
+        mock_get.assert_called_once_with("http://example.com/missing", timeout=10, verify=True)
         mock_warning.assert_called_once()
         self.assertEqual("Heartbeat failed", mock_warning.call_args[0][0])
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestSchedulerHealth(unittest.TestCase):
+    def test_backup_does_not_block_loop(self):
+        from threading import Event
+        started, release = Event(), Event()
+        def job():
+            started.set()
+            release.wait(3)
+        with patch.object(scheduler_service, "run_backup_job", job):
+            worker = scheduler_service.start_backup_job()
+            try:
+                self.assertTrue(started.wait(1))
+                self.assertTrue(worker.is_alive())
+                self.assertIsNone(scheduler_service.start_backup_job())
+            finally:
+                release.set()
+                worker.join(2)
+
+    def test_health_marker(self):
+        from app.healthcheck import healthy
+        import os
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "alive"
+            self.assertFalse(healthy(path))
+            path.touch()
+            self.assertTrue(healthy(path))
+            os.utime(path, (0, 0))
+            self.assertFalse(healthy(path))
+
+    def test_shared_monitor_does_not_mask_failed_backups(self):
+        with patch.dict("os.environ", HEALTHCHECK_URL="https://example.invalid/job?status=down"):
+            with patch.object(scheduler_service._heartbeat_session, "get") as get:
+                send_heartbeat("https://example.invalid/job?status=up")
+                get.assert_not_called()
