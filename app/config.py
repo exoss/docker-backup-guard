@@ -17,3 +17,11 @@ def get_env_bool(name, default=False):
     if normalized in FALSE_VALUES:
         return False
     return default
+
+
+def require_success(response):
+    """Raise for redirects too. Monitoring and token endpoints must be final URLs."""
+    if response.status_code in range(300, 400):
+        import requests
+        raise requests.exceptions.HTTPError("Unexpected service redirect")
+    response.raise_for_status()

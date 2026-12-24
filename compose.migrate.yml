@@ -1,0 +1,28 @@
+# Run separately from the dashboard, while both application versions are stopped.
+services:
+  migrate:
+    image: ${GUARD_IMAGE:-ghcr.io/exoss/docker-backup-guard:2.1.0}
+    network_mode: none
+    entrypoint: ["python", "-m", "app.migrate"]
+    command: ["check"]
+    volumes:
+      - type: bind
+        source: ${GUARD_OLD_ENV:-./.env}
+        target: /legacy/env
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${GUARD_OLD_RCLONE:-./config/rclone/rclone.conf}
+        target: /legacy/rclone
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./backups
+        target: /backups
+        bind:
+          create_host_path: false
+      - ./config/guard:/app/.env
+      - ./keys:/run/guard-keys
+      - ./migration:/migration

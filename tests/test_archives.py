@@ -58,6 +58,37 @@ class TestArchiveStore(unittest.TestCase):
     def deletions(self):
         return [c.args[0][1] for c in self.runner.call_args_list if c.args[0][0] == "deletefile"]
 
+    @patch.dict(os.environ, RETENTION_DAYS="1", MIN_KEEP_BACKUPS="1")
+    def test_retention_reconciles_only_confirmed_missing_files(self):
+        with patch("time.time", return_value=1):
+            self.store.publish(self.file, "full", False)
+        new = self.root / "Backup_new.7z"
+        new.write_bytes(b"abc")
+        self.store.publish(new, "full", False)
+        with patch("app.archives.save_json", side_effect=OSError(28, "disk full")):
+            with self.assertRaises(OSError):
+                self.store.prune("full")
+        store = ArchiveStore(self.root, self.store.target, self.runner, Mock())
+        deleted = Mock(returncode=4)
+        listing = Mock(returncode=1, stdout="[]")
+
+        def command(args, **kwargs):
+            if args[0] == "deletefile":
+                return deleted
+            if "--stat" not in args:
+                return listing
+            return self.command(args, **kwargs)
+
+        self.runner.side_effect = command
+        for deleted.returncode, listing.returncode, listing.stdout in (
+                (4, 1, "[]"), (4, 0, '[{"Name":"Backup_1.7z"}]'), (5, 0, "[]")):
+            with self.assertRaises(RuntimeError):
+                store.prune("full")
+            self.assertIn(self.file.name, store.entries)
+        deleted.returncode = 4
+        store.prune("full")
+        self.assertEqual(list(json.loads(store.path.read_text())), [new.name])
+
     def test_hashless_backend_must_verify_content(self):
         self.info["Hashes"].clear()
         self.runner.side_effect = lambda args, **kw: Mock(

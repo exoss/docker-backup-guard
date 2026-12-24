@@ -8,7 +8,10 @@ from pathlib import Path
 from uuid import uuid4
 import re
 from app.archives import ArchiveStore, save_json
-from app.snapshot import Job, Snapshot, check_space, copy_path, plan_groups, roots
+from app.recovery import check_tar, write_map
+from app.restic import Restic
+from app.snapshot import (Job, Snapshot, approved_omissions, check_space, copy_path,
+                          covered, exclude_unsupported, mounted_sources, plan_groups, roots)
 import shutil
 import subprocess
 import requests
@@ -16,10 +19,12 @@ import requests
 import urllib.parse
 from datetime import datetime
 from dotenv import load_dotenv
+from app.layout import CURRENT
 from app.api_handlers import APIHandler
-from app.config import get_env_bool
+from app.config import get_env_bool, require_success
 from app.languages import get_text
 from app.security import decrypt_value
+from app.settings import RCLONE
 
 # Performance Optimization: Use a shared requests.Session() for connection pooling.
 # This prevents TCP handshake and TLS negotiation overhead on repeated API calls.
@@ -57,19 +62,17 @@ class BackupEngine:
         os.makedirs(self.backup_root, exist_ok=True)
 
         # Load env
-        env_path = ".env/config.env" if os.path.isdir(".env") else ".env"
-        load_dotenv(dotenv_path=env_path)
+        env_path = CURRENT.config
+        load_dotenv(dotenv_path=env_path, interpolate=CURRENT.legacy)
 
-        self.rclone_config = os.getenv("RCLONE_CONFIG_PATH", "/app/rclone.conf")
-        if os.path.isdir(self.rclone_config):
-            self.rclone_config = os.path.join(self.rclone_config, "rclone.conf")
+        self.rclone_config = RCLONE
         self.rclone_remote_name = os.getenv("RCLONE_REMOTE_NAME", "remote")
         self.rclone_destination = os.getenv("RCLONE_DESTINATION", "backups")
 
         # Decrypt sensitive fields
         self.backup_password = None
-        self.healthcheck_url = os.getenv("HEALTHCHECK_URL")
-        self.verify_ssl = get_env_bool("VERIFY_SSL", False)
+        self.healthcheck_url = decrypt_value(os.getenv("HEALTHCHECK_URL"))
+        self.verify_ssl = get_env_bool("VERIFY_SSL", True)
         self.portainer_api_configured = bool(
             os.getenv("PORTAINER_URL") and os.getenv("PORTAINER_TOKEN")
         )
@@ -152,8 +155,8 @@ class BackupEngine:
             elif status == "failure":
                 # Unknown success-only endpoint. Never send a false success.
                 return
-            response = _shared_engine_session.get(url, timeout=10, verify=self.verify_ssl)
-            response.raise_for_status()
+            response = _shared_engine_session.get(url, timeout=10, allow_redirects=False, verify=self.verify_ssl)
+            require_success(response)
         except Exception:
             self._log("Healthcheck delivery failed", "WARNING")
 
@@ -261,6 +264,30 @@ class BackupEngine:
             return True
         return False
 
+    def unprotected_containers(self):
+        """Return names, or None when Docker cannot provide a full inventory."""
+        try:
+            names = []
+            for container in self.client.containers.list(all=True):
+                if container.labels.get("backup.enable") in ("true", "false"):
+                    continue
+                if self.portainer_api_configured and self._is_portainer(container):
+                    continue
+                if self.get_container_volumes(container):
+                    names.append(container.name)
+            return sorted(names)
+        except Exception:
+            self._log("Docker backup inventory unavailable", "WARNING")
+            return None
+
+    def coverage_warning(self, lang):
+        names = self.unprotected_containers()
+        if names is None:
+            return get_text(lang, "inventory_unavailable")
+        if names:
+            return get_text(lang, "unprotected").format(names=", ".join(names))
+        return ""
+
     def get_backup_candidates(self):
         """Finds containers to backup (backup.enable=true)"""
         if not self.client:
@@ -319,6 +346,10 @@ class BackupEngine:
 
     def _notify(self, kind, status, issues=()):
         msg = f"{kind}: {status} " + ", ".join(issues)
+        if kind == "full" and status == "success":
+            warning = self.coverage_warning(os.getenv("LANGUAGE", "en"))
+            if warning:
+                msg += "\n" + warning
         self._log(msg, "INFO" if status == "success" else "ERROR")
         try:
             delivered = APIHandler().send_gotify_notification(
@@ -373,7 +404,7 @@ class BackupEngine:
             job.remember(failed)
         return result
 
-    def _snapshot(self, job, stage, container_id, progress, lang):
+    def _snapshot(self, job, stage, container_id, progress, lang, *, incremental=False):
         if container_id:
             container = self.client.containers.get(container_id)
             candidates = [container] if container.labels.get("backup.enable") == "true" else []
@@ -384,6 +415,8 @@ class BackupEngine:
         tree = stage / "hostfs"
         tree.mkdir()
         result = Snapshot()
+        mounts = mounted_sources()
+        approved = approved_omissions()
         paths = {}
         for container in candidates:
             try:
@@ -394,6 +427,8 @@ class BackupEngine:
                     # and would omit a mounted target beyond a linked ancestor.
                     if os.path.realpath(source) != os.path.normpath(source):
                         result.errors.append(f"Symlink mount: {source}")
+                    elif not covered(source, mounts) or not os.path.exists(source):
+                        result.errors.append(f"Mount source unavailable: {source}")
                     else:
                         sources.append(source)
                 paths[container.id] = roots(sources)
@@ -402,14 +437,22 @@ class BackupEngine:
             except Exception:
                 paths[container.id] = []
                 result.errors.append(f"Inspection failed: {container.name}")
+        failed = check_space(self.backup_root, [p for values in paths.values() for p in values])
+        if failed:
+            result.errors.extend(f"Size scan failed: {root}" for root in failed)
+            for key, sources in paths.items():
+                paths[key] = [p for p in sources if not any(Path(p).is_relative_to(root) for root in failed)]
+        if not any(paths.values()):
+            raise RuntimeError("No accessible sources: " + ", ".join(result.issues()))
         groups = {name: [c.id for c in group]
                   for name, group in self._group_containers(candidates).items()}
         by_id = {c.id: c for c in candidates}
         plans = plan_groups(groups, paths)
         timeout = max(1, int(os.getenv("COPY_TIMEOUT_SECONDS", "300")))
-        check_space(self.backup_root, [p for values in paths.values() for p in values])
         for ids in plans:
-            members = [by_id[key] for key in ids]
+            members = [by_id[key] for key in ids if paths[key]]
+            if not members:
+                continue
             if progress:
                 progress(get_text(lang, "progress_stopping").format(
                     group=", ".join(c.name for c in members)))
@@ -420,8 +463,17 @@ class BackupEngine:
                 break
         if not result.copied:
             raise RuntimeError("No data copied: " + ", ".join(result.issues()))
+        problems, omissions = exclude_unsupported(tree, approved, incremental=incremental)
+        result.errors.extend(problems)
+        for path in omissions:
+            self._log(f"Approved omission: {path}", "WARNING")
+        write_map(stage, [c for c in candidates if paths[c.id]], result.copied, result.issues(),
+                  "single" if container_id else "full", omissions=omissions)
+        if incremental:
+            return stage, result.issues(), len(candidates)
         subprocess.run(["tar", "--format=posix", "--numeric-owner", "--acls", "--xattrs",
-                        "-cf", "hostfs.tar", "hostfs"], cwd=stage, check=True, timeout=3600)
+                        "-cf", "hostfs.tar", "hostfs", "restore_map.json", "files.jsonl"], cwd=stage, check=True, timeout=3600)
+        check_tar(stage / "hostfs.tar", extracting=False)
         shutil.rmtree(tree)
         return stage / "hostfs.tar", result.issues(), len(candidates)
 
@@ -524,6 +576,12 @@ class BackupEngine:
             raise RuntimeError("Missing backup password")
         if kind == "full":
             self._send_healthcheck("start")
+        mode = os.getenv("BACKUP_MODE", "full")
+        if mode not in ("full", "restic"):
+            raise ValueError("Invalid backup mode")
+        backend = Restic(self) if mode == "restic" and kind != "portainer" else None
+        if backend:
+            backend.catalog()
         store = ArchiveStore(self.backup_root, self._get_rclone_target_path(),
                              self._run_rclone, self._log)
         failed = store.retry()
@@ -545,21 +603,28 @@ class BackupEngine:
                 else:
                     self._state("portainer", "success", portainer_size)
                     completed.append("portainer")
-            source, missing, count = self._snapshot(job, stage, container_id, progress, lang)
+            source, missing, count = self._snapshot(job, stage, container_id, progress, lang,
+                                                    incremental=bool(backend))
             issues.extend(missing)
-            if progress:
-                progress(get_text(lang, "progress_compressing"))
-            archive = self._pack(source, kind, bool(issues))
-            size = archive.stat().st_size
-            if not store.publish(archive, kind, bool(issues)):
-                raise RuntimeError("Upload or verification failed")
+            if backend:
+                if progress:
+                    progress(get_text(lang, "restore_snapshot_progress"))
+                summary = backend.backup(source, kind, bool(issues))
+                size = summary["total_bytes_processed"]
+            else:
+                if progress:
+                    progress(get_text(lang, "progress_compressing"))
+                archive = self._pack(source, kind, bool(issues))
+                size = archive.stat().st_size
+                if not store.publish(archive, kind, bool(issues)):
+                    raise RuntimeError("Upload or verification failed")
         status = "partial" if issues else "success"
         self._state(kind, status, size, count, issues)
         self._notify(kind, status, issues)
         if kind == "full":
             self._send_healthcheck("failure" if issues else "success")
         if not issues and not failed:
-            for scope in completed + [kind]:
+            for scope in completed + ([] if backend else [kind]):
                 try:
                     store.prune(scope)
                 except Exception:

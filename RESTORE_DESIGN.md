@@ -1,3 +1,5 @@
+> **Güncel öneri** · [Kurtarma tasarımı](docs/RECOVERY.md) v1.3.0 arşivlerini, salt okunur kaynakları ve Restic entegrasyonunu kapsar. Aşağıdaki ilk taslak tarihsel referanstır. Örnek kodu canlı veriler üzerinde çalıştırmayın.
+
 # 🔄 Restore Wizard — Teknik Tasarım Dokümanı
 
 > **Versiyon:** 1.0 | **Hedef sürüm:** v2.0.0 | **Durum:** Tasarım aşaması

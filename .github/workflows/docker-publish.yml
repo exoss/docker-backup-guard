@@ -16,17 +16,18 @@ env:
   DOCKERHUB_REPO: exoss/docker-backup-guard
 
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -35,23 +36,41 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y p7zip-full
           command -v 7z
-          python -m pip install pytest cryptography
+          curl -fsSL --retry 3 https://github.com/restic/restic/releases/download/v0.20.0/restic_0.20.0_linux_amd64.bz2 -o /tmp/restic.bz2
+          echo "0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7  /tmp/restic.bz2" | sha256sum -c -
+          bzip2 -dc /tmp/restic.bz2 > /tmp/guard-restic
+          sudo install /tmp/guard-restic /usr/local/bin/restic
+          restic version
+          python -m pip install --require-hashes --only-binary=:all: -r requirements.txt
+          python -m pip install pytest
           python -m pytest -q --import-mode=importlib tests app/tests
+
+  publish:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Downcase IMAGE_NAME for GHCR
         run: echo "GHCR_IMAGE_NAME=${GITHUB_REPOSITORY,,}" >> $GITHUB_ENV
 
       # Multi-arch desteği için gerekli
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # 1. GitHub Container Registry'ye Giriş
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY_GHCR }}
           username: ${{ github.actor }}
@@ -60,7 +79,7 @@ jobs:
       # 2. Docker Hub'a Giriş
       - name: Log in to Docker Hub
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -68,11 +87,12 @@ jobs:
       # Her iki registry için ortak etiketleri (tags) ve etiketleri (labels) çıkarır
       - name: Extract metadata (tags, labels) for Docker
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: |
             ${{ env.REGISTRY_GHCR }}/${{ env.GHCR_IMAGE_NAME }}
             ${{ env.DOCKERHUB_REPO }}
+          flavor: latest=false
           tags: |
             type=raw,value=edge,enable={{is_default_branch}}
             type=ref,event=pr
@@ -81,7 +101,7 @@ jobs:
 
       # Her iki platforma da tek seferde build ve push yapar
       - name: Build and push Docker image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: ${{ github.event_name != 'pull_request' }}

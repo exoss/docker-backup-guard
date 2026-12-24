@@ -1,0 +1,11 @@
+*
+!requirements.txt
+!main.py
+!entrypoint.sh
+!app/
+app/**
+!app/*.py
+
+!.streamlit/
+.streamlit/*
+!.streamlit/config.toml

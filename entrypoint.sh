@@ -1,13 +1,21 @@
 #!/bin/bash
-set -e
+set -eu
+umask 077
+python3 -m app.preflight
 
-echo "🚀 Starting Docker Backup Guard..."
-
-# Start Scheduler Service in background
-echo "⏰ Starting Scheduler Service..."
+rm -f /tmp/backup-guard-scheduler.alive
 python3 -m app.scheduler_service &
-SCHEDULER_PID=$!
+scheduler=$!
+streamlit run main.py --server.address=0.0.0.0 &
+ui=$!
 
-# Start Streamlit UI in foreground
-echo "🖥️ Starting Web UI..."
-exec streamlit run main.py --server.address=0.0.0.0
+shutdown() {
+    trap - TERM INT
+    kill -TERM "$scheduler" "$ui" 2>/dev/null || true
+    wait "$scheduler" "$ui" 2>/dev/null || true
+}
+trap 'shutdown; exit 0' TERM INT
+wait -n "$scheduler" "$ui" || true
+echo "A service exited unexpectedly. Stopping both processes." >&2
+shutdown
+exit 1

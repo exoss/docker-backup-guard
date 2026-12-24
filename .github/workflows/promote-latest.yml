@@ -1,0 +1,55 @@
+name: Promote verified Docker images
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable version without the v prefix
+        type: string
+        required: true
+      digest:
+        description: Verified multi-platform index digest shared by both registries
+        type: string
+        required: true
+
+concurrency: promote-latest
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Check both published indexes before moving either tag
+        env:
+          VERSION: ${{ inputs.version }}
+          DIGEST: ${{ inputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          repos=("ghcr.io/${GITHUB_REPOSITORY,,}" docker.io/exoss/docker-backup-guard)
+          inspect_digest() {
+            docker buildx imagetools inspect "$1" | awk '/^Digest:/ {print $2}'
+          }
+          for repo in "${repos[@]}"; do
+            test "$(inspect_digest "$repo:$VERSION")" = "$DIGEST"
+            docker buildx imagetools inspect "$repo@$DIGEST" --raw |
+              jq -e '[.manifests[].platform | select(.os=="linux") | .architecture] | contains(["amd64","arm64"])'
+          done
+          for repo in "${repos[@]}"; do
+            docker buildx imagetools create --tag "$repo:latest" "$repo@$DIGEST"
+            test "$(inspect_digest "$repo:latest")" = "$DIGEST"
+          done

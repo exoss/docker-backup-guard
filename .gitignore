@@ -10,3 +10,13 @@ config/rclone/rclone.conf
 .trae/rules/restorecontainerrules.md
 test_dir/
 logs/
+keys/
+config/guard/
+.streamlit/secrets.toml
+migration/
+rclone.conf
+
+compose.v130-pinned.yml
+.guard-images.*
+compose.v130.yml
+guard-v130-images.tar

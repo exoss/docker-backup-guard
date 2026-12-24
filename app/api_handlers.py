@@ -6,7 +6,8 @@ import logging
 import urllib3
 import re
 from dotenv import load_dotenv
-from app.config import get_env_bool
+from app.layout import CURRENT
+from app.config import get_env_bool, require_success
 from app.security import decrypt_value
 import warnings
 
@@ -25,16 +26,16 @@ class APIHandler:
 
     def __init__(self):
         # Load .env file
-        env_path = ".env/config.env" if os.path.isdir(".env") else ".env"
-        load_dotenv(dotenv_path=env_path)
+        env_path = CURRENT.config
+        load_dotenv(dotenv_path=env_path, interpolate=CURRENT.legacy)
         
         self.session = self._get_session()
         self.portainer_url = os.getenv("PORTAINER_URL")
         self.portainer_token = decrypt_value(os.getenv("PORTAINER_TOKEN"))
         self.gotify_url = os.getenv("GOTIFY_URL")
         self.gotify_token = decrypt_value(os.getenv("GOTIFY_TOKEN"))
-        self.healthcheck_url = os.getenv("HEALTHCHECK_URL")
-        self.verify_ssl = get_env_bool("VERIFY_SSL", False)
+        self.healthcheck_url = decrypt_value(os.getenv("HEALTHCHECK_URL"))
+        self.verify_ssl = get_env_bool("VERIFY_SSL", True)
 
     def send_gotify_notification(self, title, message, priority=5):
         """Sends notification via Gotify."""
@@ -54,14 +55,14 @@ class APIHandler:
                 url,
                 headers=headers,
                 json=payload,
-                timeout=10,
+                timeout=10, allow_redirects=False,
                 verify=self.verify_ssl,
             )
-            response.raise_for_status()
+            require_success(response)
             logger.info(f"Gotify notification sent: {title}")
             return True
         except requests.exceptions.RequestException as e:
-            logger.error(f"Gotify notification error: {e}")
+            logger.error(f"Gotify notification error ({type(e).__name__})")
             return False
 
     def send_healthcheck_ping(self, status="success"):
@@ -75,10 +76,11 @@ class APIHandler:
             if status == "fail":
                 url = f"{url}/fail"
             
-            self.session.get(url, timeout=10, verify=self.verify_ssl)
+            response = self.session.get(url, timeout=10, allow_redirects=False, verify=self.verify_ssl)
+            require_success(response)
             logger.info(f"Healthcheck ping sent ({status}).")
         except Exception as e:
-            logger.error(f"Healthcheck ping error: {e}")
+            logger.error(f"Healthcheck ping error ({type(e).__name__})")
 
     def download_portainer_backup(self, output_path, _password=None):
         """
@@ -101,14 +103,14 @@ class APIHandler:
         payload = {}
             
         try:
-            logger.info(f"Requesting Portainer backup from {url}...")
+            logger.info("Requesting Portainer backup")
             if self.verify_ssl:
                 response = self.session.post(
                     url,
                     headers=headers,
                     json=payload,
                     stream=True,
-                    timeout=60,
+                    timeout=60, allow_redirects=False,
                     verify=True,
                 )
             else:
@@ -121,32 +123,20 @@ class APIHandler:
                         headers=headers,
                         json=payload,
                         stream=True,
-                        timeout=60,
+                        timeout=60, allow_redirects=False,
                         verify=False,
                     )
             
             # Log status code and headers for debugging
             logger.info(f"Portainer Backup Response Status: {response.status_code}")
-            logger.debug(f"Response Headers: {response.headers}")
-            try:
-                logger.info(f"Content-Disposition: {response.headers.get('Content-Disposition')}")
-                logger.info(f"Content-Length: {response.headers.get('Content-Length')}")
-            except Exception:
-                pass
-
-            response.raise_for_status()
+            require_success(response)
             
             # Check Content-Type to ensure we didn't get a JSON error or HTML page
             content_type = response.headers.get("Content-Type", "").lower()
             logger.info(f"Received Content-Type: {content_type}")
 
             if "json" in content_type or "text" in content_type:
-                # If we can read the response safely, log it
-                try:
-                    error_msg = response.text[:500]
-                except:
-                    error_msg = "Could not read response text."
-                logger.error(f"Invalid Content-Type received: {content_type}. Response: {error_msg}")
+                logger.error("Unexpected Portainer response type")
                 return None
             
             save_path = output_path
@@ -174,31 +164,25 @@ class APIHandler:
             
             file_size = os.path.getsize(save_path)
             if file_size < 100:
-                try:
-                    with open(save_path, 'r', errors='ignore') as f:
-                        logger.error(f"Downloaded file is too small. Preview: {f.read(200)}")
-                except Exception:
-                    pass
+                logger.error("Portainer backup is too small")
                 return None
                     
             logger.info(f"Portainer backup downloaded successfully: {save_path}")
             return save_path
             
         except requests.exceptions.RequestException as e:
-            logger.error(f"Portainer API Backup error: {e}")
-            # Try to log response text if available for debugging
-            if hasattr(e, 'response') and e.response:
-                logger.error(f"API Response: {e.response.text}")
+            logger.error(f"Portainer API Backup error ({type(e).__name__})")
             return None
 
     @classmethod
-    def test_portainer_connection(cls, url, token):
+    def test_portainer_connection(cls, url, token, *, verify_ssl=None):
         """Tests connectivity to Portainer API using provided credentials."""
         if not url or not token:
             return None
 
         headers = {"X-API-Key": token}
-        verify_ssl = get_env_bool("VERIFY_SSL", False)
+        if verify_ssl is None:
+            verify_ssl = get_env_bool("VERIFY_SSL", True)
         session = cls._get_session()
         try:
             # Ensure URL doesn't end with slash
@@ -206,23 +190,23 @@ class APIHandler:
             # Fetch endpoints list as a test
             api_url = f"{base_url}/api/endpoints"
             if verify_ssl:
-                response = session.get(api_url, headers=headers, timeout=5, verify=True)
+                response = session.get(api_url, headers=headers, timeout=5, allow_redirects=False, verify=True)
             else:
                 with warnings.catch_warnings():
                     warnings.simplefilter(
                         "ignore", urllib3.exceptions.InsecureRequestWarning
                     )
                     response = session.get(
-                        api_url, headers=headers, timeout=5, verify=False
+                        api_url, headers=headers, timeout=5, allow_redirects=False, verify=False
                     )
-            response.raise_for_status()
+            require_success(response)
             return response.json()
         except requests.exceptions.RequestException as e:
-            logger.error(f"Portainer Connection Test failed: {e}")
+            logger.error(f"Portainer Connection Test failed ({type(e).__name__})")
             return None
 
     @classmethod
-    def test_gotify_connection(cls, url, token):
+    def test_gotify_connection(cls, url, token, *, verify_ssl=None):
         """Tests connectivity to Gotify API using provided credentials."""
         if not url or not token:
             return False
@@ -231,7 +215,8 @@ class APIHandler:
             # Send a test message
             api_url = urllib.parse.urljoin(url.rstrip("/") + "/", "message")
             headers = {"X-Gotify-Key": token}
-            verify_ssl = get_env_bool("VERIFY_SSL", False)
+            if verify_ssl is None:
+                verify_ssl = get_env_bool("VERIFY_SSL", True)
             payload = {
                 "title": "Test Notification",
                 "message": "This is a test message from Docker Backup Guard.",
@@ -242,11 +227,11 @@ class APIHandler:
                 api_url,
                 headers=headers,
                 json=payload,
-                timeout=5,
+                timeout=5, allow_redirects=False,
                 verify=verify_ssl,
             )
-            response.raise_for_status()
+            require_success(response)
             return True
         except requests.exceptions.RequestException as e:
-            logger.error(f"Gotify Connection Test failed: {e}")
+            logger.error(f"Gotify Connection Test failed ({type(e).__name__})")
             return False

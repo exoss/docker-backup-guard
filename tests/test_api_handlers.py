@@ -69,3 +69,47 @@ class TestAPIHandlers(unittest.TestCase):
         mock_session_instance.get.assert_called_once()
         _, kwargs = mock_session_instance.get.call_args
         self.assertTrue(kwargs["verify"])
+
+    @patch("app.api_handlers.APIHandler._get_session")
+    def test_tls_default_and_explicit_opt_out(self, session):
+        import os
+        from app.api_handlers import APIHandler
+        with patch.dict(os.environ, {}, clear=True), patch("app.api_handlers.load_dotenv"):
+            self.assertTrue(APIHandler().verify_ssl)
+            os.environ["VERIFY_SSL"] = "false"
+            self.assertFalse(APIHandler().verify_ssl)
+
+    @patch("app.api_handlers.logger.error")
+    def test_monitor_error_does_not_log_address(self, log):
+        from app.api_handlers import APIHandler
+        handler = APIHandler.__new__(APIHandler)
+        handler.healthcheck_url = "https://example.invalid/monitor"
+        handler.verify_ssl = True
+        handler.session = MagicMock()
+        handler.session.get.side_effect = OSError(handler.healthcheck_url)
+        handler.send_healthcheck_ping()
+        self.assertNotIn(handler.healthcheck_url, str(log.call_args))
+
+    @patch("app.api_handlers.APIHandler._get_session")
+    def test_connection_tests_use_current_checkbox(self, session):
+        from app.api_handlers import APIHandler
+        for verify in (True, False):
+            with patch("app.api_handlers.get_env_bool", return_value=not verify):
+                APIHandler.test_portainer_connection("https://example.invalid", "sample", verify_ssl=verify)
+                APIHandler.test_gotify_connection("https://example.invalid", "sample", verify_ssl=verify)
+                self.assertIs(session.return_value.get.call_args.kwargs["verify"], verify)
+                self.assertIs(session.return_value.post.call_args.kwargs["verify"], verify)
+
+
+class RedirectPolicy(unittest.TestCase):
+    @patch("app.api_handlers.requests.exceptions.HTTPError", OSError)
+    @patch("app.api_handlers.requests.exceptions.RequestException", OSError)
+    def test_service_calls_disable_redirects(self):
+        from app.api_handlers import APIHandler
+        with patch.object(APIHandler, "_get_session") as session:
+            session.return_value.get.return_value.status_code = 302
+            session.return_value.post.return_value.status_code = 307
+            self.assertFalse(APIHandler.test_portainer_connection("https://example.invalid", "sample"))
+            self.assertFalse(APIHandler.test_gotify_connection("https://example.invalid", "sample"))
+            for method in (session.return_value.get, session.return_value.post):
+                self.assertIs(method.call_args.kwargs["allow_redirects"], False)

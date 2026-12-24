@@ -1,63 +1,39 @@
-version: '3.8'
-
 services:
   socket-proxy:
-    image: tecnativa/docker-socket-proxy
-    container_name: docker-socket-proxy
+    image: haproxy:3.2-alpine@sha256:b0277d2d1dd31051fc74fe5f81b3ed1c9df10046b43a5ec3cf7eb3ce1e7a7d62
     restart: unless-stopped
+    user: "0:0"
+    cap_drop: [ALL]
+    read_only: true
+    security_opt: [no-new-privileges:true]
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-    environment:
-      - CONTAINERS=1
-      - POST=1
-      # Explicitly deny potentially dangerous capabilities
-      - BUILD=0
-      - COMMIT=0
-      - CONFIGS=0
-      - DISTRIBUTION=0
-      - EXEC=0
-      - IMAGES=1
-      - NETWORKS=0
-      - NODES=0
-      - PLUGINS=0
-      - SERVICES=0
-      - SESSION=0
-      - SWARM=0
-      - SYSTEM=0
-      - TASKS=0
-      - VOLUMES=0
-      - SECRETS=0
-    networks:
-      - backup-net
+      - ./deploy/docker-proxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    networks: [control]
 
   docker-backup-guard:
-    build: .
-    container_name: docker-backup-guard
+    image: ${GUARD_IMAGE:-ghcr.io/exoss/docker-backup-guard:2.1.0}
     restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, SETFCAP]
     ports:
-      - "8501:8501"
+      - "127.0.0.1:8501:8501"
     environment:
-      - TZ=Europe/Berlin
-      - DOCKER_HOST=tcp://socket-proxy:2375
+      TZ: Europe/Berlin
+      DOCKER_HOST: tcp://socket-proxy:2375
     volumes:
-      # Removed direct Docker Socket mount
-      # Persistence for configuration file
-      - ./.env:/app/.env
-      # Backup storage (Mapped to ./backups on host)
+      - ./config/guard:/app/.env
+      - ./keys:/run/guard-keys
       - ./backups:/backups
-      # Logs persistence
       - ./logs:/app/logs
-      # Rclone configuration (Directly mounted as file)
-      - ./config/rclone/rclone.conf:/app/rclone.conf
-      # Read-only access to Docker volumes for smart detection
-      - /var/lib/docker/volumes:/var/lib/docker/volumes:ro
-      # Access to Host Filesystem for Bind Mounts
-      - /:/hostfs:ro
-    depends_on:
-      - socket-proxy
-    networks:
-      - backup-net
+      # Grant read-only access to the data you back up, preserving host paths.
+      # - /srv/myapp:/hostfs/srv/myapp:ro
+      # - /var/lib/docker/volumes/mydata/_data:/var/lib/docker/volumes/mydata/_data:ro
+    depends_on: [socket-proxy]
+    networks: [control, outbound]
 
 networks:
-  backup-net:
-    driver: bridge
+  control:
+    internal: true
+  outbound: {}
