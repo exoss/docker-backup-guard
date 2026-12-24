@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 import re
 from app.archives import ArchiveStore, save_json
+from app.recovery import write_map
 from app.snapshot import Job, Snapshot, check_space, copy_path, plan_groups, roots
 import shutil
 import subprocess
@@ -448,8 +449,10 @@ class BackupEngine:
                 break
         if not result.copied:
             raise RuntimeError("No data copied: " + ", ".join(result.issues()))
+        write_map(stage, candidates, result.copied, result.issues(),
+                  "single" if container_id else "full")
         subprocess.run(["tar", "--format=posix", "--numeric-owner", "--acls", "--xattrs",
-                        "-cf", "hostfs.tar", "hostfs"], cwd=stage, check=True, timeout=3600)
+                        "-cf", "hostfs.tar", "hostfs", "restore_map.json", "files.jsonl"], cwd=stage, check=True, timeout=3600)
         shutil.rmtree(tree)
         return stage / "hostfs.tar", result.issues(), len(candidates)
 

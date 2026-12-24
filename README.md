@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54)
 ![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=for-the-badge&logo=Streamlit&logoColor=white)
 ![Rclone](https://img.shields.io/badge/Rclone-333333?style=for-the-badge&logo=rclone&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.4.0-blue?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-v1.5.0-blue?style=for-the-badge)
 
 **Docker Backup Guard** is a robust, user-friendly backup automation tool for Docker containers. It combines a modern web interface with powerful background workers to ensure your data is safe, encrypted, and synced to the cloud.
 
@@ -182,7 +182,7 @@ If you don't have an `rclone.conf` yet:
 
 ## Release channels
 
-Use `ghcr.io/exoss/docker-backup-guard:1.4.0` to pin this release. Stable versions update `latest`. The `edge` tag follows the default branch. Pre-release tags are intended for isolated testing.
+Use `ghcr.io/exoss/docker-backup-guard:1.5.0` to pin this release. Stable versions update `latest`. The `edge` tag follows the default branch. Pre-release tags are intended for isolated testing.
 
 ---
 
@@ -250,6 +250,15 @@ Configure separate `HEARTBEAT_URL` and `HEALTHCHECK_URL` monitors. The first tra
 
 See [upgrade notes](v1.4.0_RELEASE_NOTES.md) for the TLS default and image changes.
 
-## Recovery roadmap
+## Recovery
 
-The [recovery design](docs/RECOVERY.md) and [Restic proposal](RESTIC_DESIGN.md) describe planned features. Use the manual restore instructions above for current archives.
+Open **Recovery** to list local or cloud 7z files. Select an archive and restore it into a new private directory. The operation continues when the tab closes. Return to the results to see the output path. The default is `/backups/recovery/<id>`. Set `RECOVERY_ROOT` to a separate mounted disk for large jobs. Use the mount list or a relative file path to export selected data. Remove unneeded plaintext outputs manually.
+
+A clean installation can run the following commands inside the image without a Docker socket or the old local index. Mount the rclone configuration, a private writable backup directory and the password file. Set the same remote name and destination as the source machine.
+
+```sh
+python -m app.recover --cloud
+python -m app.recover --cloud --archive Backup_example.7z --password-file /run/secrets/archive
+```
+
+Omit `--cloud` for local archives and `--password-file` for an interactive prompt. Set `BACKUP_SOURCE_ID` to a stable, unique machine name before creating mapped archives. See [format limitations](v1.5.0_RELEASE_NOTES.md) and [disaster recovery design](docs/RECOVERY.md).

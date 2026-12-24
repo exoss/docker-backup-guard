@@ -9,13 +9,14 @@ import re
 from dotenv import load_dotenv
 from app.config import get_env_bool
 from app import engine
+from app.recovery_ui import show_recovery
 from app import api_handlers
 from app.languages import get_text
 from app.security import encrypt_value, decrypt_value, SecretError
 
 # Constants
 ENV_FILE = ".env"
-APP_VERSION = "v1.4.0"
+APP_VERSION = "v1.5.0"
 
 # Module-level tuple to avoid repeated list allocation on every save_env call
 SENSITIVE_KEYS = ("PORTAINER_TOKEN", "GOTIFY_TOKEN", "BACKUP_PASSWORD", "WEB_UI_PASSWORD", "WEB_UI_USERNAME")
@@ -381,10 +382,11 @@ def show_dashboard():
             return {}
 
     # Create Tabs
-    tab_dash, tab_settings, tab_actions, tab_logs = st.tabs([
+    tab_dash, tab_settings, tab_actions, tab_recovery, tab_logs = st.tabs([
         "📊 " + get_text(lang, "tab_dashboard"), 
         "⚙️ " + get_text(lang, "tab_settings"), 
         "🚀 " + get_text(lang, "tab_actions"), 
+        get_text(lang, "restore_title"),
         "📜 " + get_text(lang, "tab_logs")
     ])
 
@@ -726,7 +728,9 @@ def show_dashboard():
                                     st.error(get_text(lang, "status_error_process"))
                                     status.update(label=get_text(lang, "status_error_label"), state="error")
 
-    # --- TAB 4: LOGS ---
+    with tab_recovery:
+        show_recovery(backup_engine, lang)
+
     with tab_logs:
         st.header(get_text(lang, "header_logs"))
         

@@ -1,0 +1,92 @@
+"""Dashboard for offline recovery. No live mounts are writable here."""
+import json
+import os
+from concurrent.futures import ThreadPoolExecutor
+from itertools import islice
+
+import streamlit as st
+
+from app.languages import get_text
+from app.recovery import Recovery
+from app.security import decrypt_value
+
+
+def show_recovery(engine, lang):
+    reader = Recovery(engine)
+
+    def label(key):
+        return get_text(lang, "restore_" + key)
+
+    st.header(label("title"))
+    st.caption(label("hint"))
+    future = st.session_state.get("restore_future")
+    if future is not None:
+        if not future.done():
+            st.info(label("running"))
+            st.button(label("refresh"))
+            return
+        del st.session_state["restore_future"]
+        try:
+            st.success(str(future.result()))
+        except Exception as exc:
+            st.error(label("failed") + " (" + type(exc).__name__ + ")")
+    cloud = st.checkbox(label("cloud"))
+    key = "archives_" + str(cloud)
+    if st.button(label("scan")):
+        st.session_state.pop(key, None)
+        try:
+            st.session_state[key] = reader.catalog(cloud)
+        except Exception:
+            st.error(label("failed"))
+    names = st.session_state.get(key)
+    if names == []:
+        st.info(label("empty"))
+    if names:
+        name = st.selectbox(label("archive"), names)
+        with st.form("restore_form", clear_on_submit=True):
+            password = st.text_input(label("password"), type="password")
+            if st.form_submit_button(label("prepare")):
+                password = password or decrypt_value(os.getenv("BACKUP_PASSWORD"))
+                executor = ThreadPoolExecutor(max_workers=1)
+                st.session_state.restore_future = executor.submit(reader.prepare, name, cloud, password)
+                executor.shutdown(wait=False)
+                st.rerun()
+
+    results = reader.ready()
+    if not results:
+        return
+    def describe(file):
+        data = json.loads(file.read_text())
+        return f"{data['name']} · {data['created']}"
+
+    record = st.selectbox(label("results"), results, format_func=describe)
+    folder = record.parent
+    info = json.loads(record.read_text())
+    st.code(str(folder))
+    if info["layout"] == "portainer":
+        st.info(label("portainer"))
+        return
+    paths = ["hostfs"]
+    if (folder / "restore_map.json").exists():
+        meta = json.loads((folder / "restore_map.json").read_text())
+        if meta["capture"] != "complete" or info["name"].startswith("Partial_"):
+            st.warning(label("partial"))
+        for mount in meta["mounts"]:
+            paths.append(mount["archive_path"])
+            services = [f"{c['project'] or '-'}/{c['service']}" for c in mount["consumers"]]
+            st.text(", ".join(services) + " → " + paths[-1])
+    else:
+        st.warning(label("legacy"))
+    base = st.selectbox(label("choose"), paths)
+    prefix = st.text_input(label("search"))
+    with st.expander(label("preview")):
+        # Only display a bounded page regardless of source size.
+        listing = (str(p.relative_to(folder)) for p in (folder / base).rglob("*")
+                   if prefix in str(p.relative_to(folder)))
+        st.code("\n".join(islice(listing, 100)))
+    selection = st.text_input(label("path"), value=base, key="path_" + folder.name + base)
+    if st.button(label("export")):
+        try:
+            st.success(str(reader.export(folder, selection)))
+        except Exception:
+            st.error(label("failed"))
