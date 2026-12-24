@@ -46,6 +46,12 @@ class LiveTests(unittest.TestCase):
         for name in self.containers:
             self.assertEqual((self.targets / "srv" / name / "row").read_text(), text)
 
+    def test_approved_omission_prevents_whole_directory_replacement(self):
+        write_map(self.result, list(self.containers.values()), ["/hostfs/srv"], [], "full",
+                  omissions=["hostfs/srv/git/timezone"])
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            self.live.preview(self.result)
+
     def test_stale_preview_rejected_beyond_sample(self):
         folder = self.targets / "srv/git"
         for i in range(60):

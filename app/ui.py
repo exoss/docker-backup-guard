@@ -15,13 +15,15 @@ from app.layout import CURRENT
 from app.security import atomic_write, decrypt_value, SecretError
 
 # Constants
-APP_VERSION = "v2.1.0-rc.2"
+APP_VERSION = "v2.1.0"
 
 
 def load_config():
     # Always reload before authorizing a rerun, including after password rotation.
     path = get_env_path()
     values = dotenv_values(path, interpolate=CURRENT.legacy)
+    if CURRENT.legacy and "BACKUP_PASSWORD" not in values and os.getenv("BACKUP_PASSWORD"):
+        values["BACKUP_PASSWORD"] = os.environ["BACKUP_PASSWORD"]
     if CURRENT.config.is_file() or CURRENT.legacy:
         # The mounted file is authoritative. Removed credentials must not linger.
         for key in ("WEB_UI_USERNAME", "WEB_UI_PASSWORD", "BACKUP_PASSWORD"):

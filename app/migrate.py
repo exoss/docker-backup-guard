@@ -31,7 +31,7 @@ def prepare(env, remote, key):
     """Validate old settings and construct a private, non-interpolated v2 file."""
     values = dotenv_values(stream=StringIO(env), interpolate=False)
     if not values.get("BACKUP_PASSWORD"):
-        raise MigrationError("Restore the original BACKUP_PASSWORD first.")
+        raise MigrationError("Put the original BACKUP_PASSWORD in a private copy of the old config first.")
     if any(v and "${" in v for v in values.values()):
         raise MigrationError("Resolve variable references in a private copy before migration.")
     name = values.get("RCLONE_REMOTE_NAME", "remote")
@@ -40,7 +40,10 @@ def prepare(env, remote, key):
     if key == "":
         raise MigrationError("Restore the empty key file before migration.")
     cipher = Fernet(key.encode()) if key else None
+    if not values.get("VERIFY_SSL"):
+        print("VERIFY_SSL will default to true. Test certificates and final service URLs.", file=sys.stderr)
     updated = {}
+    endpoints = {}
     for name in SECRETS | {"WEB_UI_PASSWORD"}:
         value = values.get(name)
         if not value:
@@ -49,11 +52,15 @@ def prepare(env, remote, key):
             if not cipher or not value.endswith(")"):
                 raise MigrationError("Restore the original encryption key first.")
             value = cipher.decrypt(value[4:-1].encode()).decode()
+        if name in ("HEARTBEAT_URL", "HEALTHCHECK_URL"):
+            endpoints[name] = value.strip().split("?")[0].rstrip("/")
         if name == "WEB_UI_PASSWORD":
             # Never reactivate an old default password.
             updated[name] = password_hash(value) if valid_password(value) else ""
         elif cipher:
             updated[name] = "ENC(" + cipher.encrypt(value.encode()).decode() + ")"
+    if endpoints.get("HEARTBEAT_URL") and endpoints["HEARTBEAT_URL"] == endpoints.get("HEALTHCHECK_URL"):
+        print("Shared monitor endpoint. Heartbeat will be suppressed.", file=sys.stderr)
     lines, seen = [], set()
     for line in env.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
@@ -69,11 +76,17 @@ def prepare(env, remote, key):
     return "\n".join(lines) + "\n"
 
 
+def matching_file(path, content):
+    if not os.path.lexists(path):
+        return False
+    if read(path) != content or path.stat().st_mode & 0o077:
+        raise MigrationError(f"Conflicting or non-private destination at {path}")
+    return True
+
+
 def install(path, content):
     """Publish without replacing another installation, even after an interruption."""
-    if os.path.lexists(path):
-        if read(path) != content or path.stat().st_mode & 0o077:
-            raise MigrationError(f"Conflicting or non-private destination at {path}")
+    if matching_file(path, content):
         return
     path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
@@ -98,8 +111,8 @@ def migrate(action, layout=CURRENT, legacy=Path("/legacy"), vault=Path("/migrati
     if layout.legacy:
         raise MigrationError("Run the offline migration service with the new mounts.")
     with Job(layout.backups) as job:
-        if job.path.exists():
-            raise MigrationError("Finish the interrupted backup before migration.")
+        if job.path.exists() or (layout.backups / "restore_active.json").exists():
+            raise MigrationError("Finish the pending backup or recovery before migration.")
         bundle = vault / "v1.3.0"
         marker = layout.marker
         state = read(marker) if os.path.lexists(marker) else None
@@ -117,7 +130,9 @@ def migrate(action, layout=CURRENT, legacy=Path("/legacy"), vault=Path("/migrati
             for name in targets:
                 saved = bundle / "original" / name
                 if (read(saved) if saved.exists() else None) != originals.get(name):
-                    raise MigrationError("Original files changed. Check the protected snapshot.")
+                    if action != "rollback":
+                        raise MigrationError("Original files changed. Reconcile both copies per docs/UPGRADE.md.")
+                    print("Original files changed. Verify the old configuration before startup.", file=sys.stderr)
             prepared = {name: read(bundle / "prepared" / name) for name in targets}
         else:
             if state is not None:
@@ -137,12 +152,28 @@ def migrate(action, layout=CURRENT, legacy=Path("/legacy"), vault=Path("/migrati
         if action == "rollback":
             if state is None:
                 raise MigrationError("No migration to roll back.")
-            atomic_write(marker, "rolled-back")
+            if state != "installing":
+                atomic_write(marker, "rolled-back")
             return "New startup disabled. Restart the original Compose project with its original files."
-        if state == "ready":
-            if not all(p.is_file() for p in targets.values()):
-                raise MigrationError("Incomplete destination. Inspect the migration snapshot.")
-            return "Already migrated. Current settings preserved."
+        if state in ("ready", "rolled-back") and all(p.is_file() for p in targets.values()):
+            # Dashboard edits and OAuth refreshes belong to the current installation.
+            if not matching_file(layout.key, prepared["secret.key"]):
+                raise MigrationError("Missing migrated key.")
+            for path in (layout.config, layout.rclone):
+                if path.stat().st_mode & 0o077:
+                    raise MigrationError(f"Non-private destination at {path}")
+            prepare(read(layout.config), read(layout.rclone), read(layout.key))
+            if state == "ready":
+                return "Already migrated. Current settings preserved."
+            if action == "check":
+                return "Ready to resume with the current settings."
+            atomic_write(marker, "ready")
+            return "Resumed. Current settings preserved."
+        if state in ("ready", "rolled-back"):
+            raise MigrationError("Incomplete destination. Restore the current files before resuming.")
+        if state == "installing":
+            for name, path in targets.items():
+                matching_file(path, prepared[name])
         if action == "check":
             return "Source validated. No changes made to configuration."
         if not bundle.exists():

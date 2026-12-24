@@ -54,6 +54,38 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual([m["source"] for m in meta["mounts"]], ["/opt/demo"])
         self.assertEqual(meta["capture"], "partial")
 
+    def test_optional_partial_legacy_recovery(self):
+        (self.tree / "external*").symlink_to("/etc/localtime")
+        (self.tree / "external2").write_text("keep")
+        os.mkfifo(self.tree / "pipe")
+        subprocess.run(["tar", "-cf", "hostfs.tar", "hostfs"], cwd=self.stage, check=True)
+        self.pack("hostfs.tar")
+        with self.assertRaises(ValueError):
+            self.reader.prepare("Backup_demo.7z", False, self.key)
+        out = self.reader.prepare("Backup_demo.7z", False, self.key, partial_legacy=True)
+        self.assertEqual(json.loads((out / "result.json").read_text())["layout"], "partial_legacy")
+        self.assertCountEqual(json.loads((out / "omissions.json").read_text()),
+                              ["hostfs/opt/demo/external*", "hostfs/opt/demo/pipe"])
+        tree = out / "hostfs/opt/demo"
+        self.assertFalse(os.path.lexists(tree / "external*"))
+        self.assertFalse(os.path.lexists(tree / "pipe"))
+        self.assertEqual((tree / "external2").read_text(), "keep")
+        self.assertTrue((tree / "link").is_symlink())
+
+    def test_mapped_archive_never_skips_entries(self):
+        (self.tree / "external").symlink_to("/etc/localtime")
+        self.mapped()
+        with self.assertRaisesRegex(ValueError, "mapped"):
+            self.reader.prepare("Backup_demo.7z", False, self.key, partial_legacy=True)
+
+    def test_linux_backslash_filename_roundtrip(self):
+        name = r"a\b.txt"
+        (self.tree / name).write_text("literal")
+        self.mapped()
+        out = self.reader.prepare("Backup_demo.7z", False, self.key)
+        target = self.reader.export(out, "hostfs/opt/demo/" + name)
+        self.assertEqual((target / name).read_text(), "literal")
+
     def test_roundtrip(self):
         self.mapped()
         self.assertEqual(self.reader.catalog(False), ["Backup_demo.7z"])

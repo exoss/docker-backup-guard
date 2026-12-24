@@ -1,6 +1,8 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+import os
+from io import StringIO
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -146,9 +148,51 @@ class CompatibilityTests(unittest.TestCase):
     def test_source_changes(self):
         self.upgrade()
         self.env.write_text("BACKUP_PASSWORD=other\n")
-        with self.assertRaises(migrate.MigrationError):
-            self.upgrade("rollback")
+        self.upgrade("rollback")
+        for action in ("check", "apply"):
+            with self.assertRaises(migrate.MigrationError):
+                self.upgrade(action)
+        self.assertEqual(self.layout.marker.read_text(), "rolled-back")
+
+    def test_resume_preserves_changed_settings(self):
+        self.upgrade()
+        self.layout.rclone.write_text("[remote]\ntype=local\n# refreshed\n")
+        self.layout.config.write_text(self.layout.config.read_text() + "LANGUAGE=tr\n")
+        self.upgrade("rollback")
+        self.assertIn("resume", self.upgrade("check"))
+        self.assertEqual(self.layout.marker.read_text(), "rolled-back")
+        self.upgrade()
         self.assertEqual(self.layout.marker.read_text(), "ready")
+        self.assertIn("refreshed", self.layout.rclone.read_text())
+        self.assertIn("LANGUAGE=tr", self.layout.config.read_text())
+
+    def test_resume_rejects_damaged_destination(self):
+        self.upgrade()
+        self.upgrade("rollback")
+        self.layout.rclone.write_text("[wrong]\n")
+        for action in ("check", "apply"):
+            with self.assertRaises(migrate.MigrationError):
+                self.upgrade(action)
+        self.assertEqual(self.layout.marker.read_text(), "rolled-back")
+
+    def test_legacy_environment_password(self):
+        (self.old / ".env").write_text("LANGUAGE=tr\n")
+        (self.old / "rclone.conf").touch()
+        legacy = detect(self.old, self.layout.backups, self.layout.key)
+        with patch.dict(os.environ, BACKUP_PASSWORD="only-in-compose"):
+            check(legacy)
+        with patch.dict(os.environ, BACKUP_PASSWORD=""), self.assertRaises(RuntimeError):
+            check(legacy)
+
+    def test_monitor_warnings(self):
+        self.env.write_text(self.env.read_text() +
+                            "HEARTBEAT_URL=https://monitor.example/job?x=1\n"
+                            "HEALTHCHECK_URL=https://monitor.example/job\n")
+        with patch("sys.stderr", new_callable=StringIO) as errors:
+            self.upgrade("check")
+        self.assertIn("VERIFY_SSL", errors.getvalue())
+        self.assertIn("suppressed", errors.getvalue())
+        self.assertNotIn("monitor.example", errors.getvalue())
 
     def test_invalid_settings(self):
         for extra in ("RCLONE_REMOTE_NAME=missing", "TARGET=${HOME}", "SCHEDULE_TIME=06:00"):

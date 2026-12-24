@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.archives import save_json
-from app.recovery import digest, records, relative, space, verify
+from app.recovery import digest, live_eligible, records, relative, space, verify
 from app.snapshot import Job
 
 
@@ -108,7 +108,7 @@ class LiveRestore:
     def preview(self, result):
         meta = verify(result)
         info = json.loads((result / "result.json").read_text())
-        if meta["capture"] != "complete" or meta["issues"] or info["name"].startswith("Partial_"):
+        if not live_eligible(meta, info["name"]):
             raise ValueError("Incomplete backup")
         allowed = {m["source"]: m for m in meta["mounts"]}
         if not self.config["mounts"]:
@@ -117,7 +117,7 @@ class LiveRestore:
         for source, host in self.config["mounts"].items():
             if source not in allowed or allowed[source]["archive_path"] != "hostfs" + source:
                 raise ValueError("No matching mount")
-            src = result / relative(allowed[source]["archive_path"])
+            src = result / relative(allowed[source]["archive_path"], posix=True)
             dest = self.destination(host)
             if not src.is_dir() or src.resolve() != src or not dest.is_dir():
                 raise ValueError("Expected existing directory mounts")

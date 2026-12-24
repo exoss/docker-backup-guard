@@ -2,6 +2,7 @@
 import json
 import os
 import secrets
+import socket
 import tempfile
 import time
 from pathlib import Path
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 
 from app.recovery import Recovery, write_map
 from app.restic import Restic
+from app.snapshot import exclude_unsupported
 
 
 def trial(root):
@@ -28,11 +30,17 @@ def trial(root):
     tree = stage / "hostfs"
     tree.mkdir(parents=True)
     (tree / "stable").write_bytes(os.urandom(8 * 1024**2))
+    (tree / "external").symlink_to("/etc/localtime")
+    os.mkfifo(tree / "pipe")
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.bind(str(tree / "socket"))
+        errors, omissions = exclude_unsupported(tree, {"hostfs/socket", "hostfs/pipe"}, incremental=True)
+    assert not errors and sorted(omissions) == ["hostfs/pipe", "hostfs/socket"]
     snapshots = []
     for version in ("one", "two"):
         started = time.monotonic()
         (tree / "change").write_text(version)
-        write_map(stage, [], [], [], "full")
+        write_map(stage, [], [], [], "full", omissions=omissions)
         summary = store.backup(stage, "full", False)
         snapshots.append((summary["snapshot_id"], version, summary["data_added"]))
         print(json.dumps({"version": version, "seconds": round(time.monotonic() - started, 2),
@@ -41,6 +49,10 @@ def trial(root):
     assert snapshots[1][2] < snapshots[0][2]
     for sid, value, _ in snapshots:
         directory = store.restore(Recovery(engine), sid)
+        assert os.readlink(directory / "hostfs/external") == "/etc/localtime"
+        assert not os.path.lexists(directory / "hostfs/pipe")
+        assert not os.path.lexists(directory / "hostfs/socket")
+        assert json.loads((directory / "restore_map.json").read_text())["omissions"] == omissions
         assert (directory / "hostfs/change").read_text() == value
         assert (directory / "hostfs/stable").read_bytes() == (tree / "stable").read_bytes()
     peak = Path("/sys/fs/cgroup/memory.peak")

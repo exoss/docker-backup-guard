@@ -46,7 +46,7 @@ def records(tree):
     yield from walk(tree)
 
 
-def write_map(stage, containers, copied, issues, scope):
+def write_map(stage, containers, copied, issues, scope, *, omissions=()):
     mounts = {}
     for c in containers:
         for mount in c.attrs.get("Mounts", []):
@@ -71,9 +71,14 @@ def write_map(stage, containers, copied, issues, scope):
             stream.write(json.dumps(row) + "\n")
     save_json(stage / "restore_map.json", dict(schema=1, run_id=uuid4().hex,
         source=os.getenv("BACKUP_SOURCE_ID", "default"), scope=scope,
-        created_utc=datetime.now(timezone.utc).isoformat(), issues=issues,
+        created_utc=datetime.now(timezone.utc).isoformat(), issues=issues, omissions=omissions,
         capture="partial" if issues else "complete", mounts=list(mounts.values()),
         manifest_sha256=digest(stage / "files.jsonl")))
+
+
+def live_eligible(meta, name):
+    return (meta["capture"] == "complete" and not meta["issues"] and not meta.get("omissions")
+            and not name.startswith("Partial_"))
 
 
 def verify(stage):
@@ -82,7 +87,7 @@ def verify(stage):
     if meta["schema"] != 1 or meta["manifest_sha256"] != digest(manifest):
         raise ValueError("Invalid manifest")
     for mount in meta["mounts"]:
-        if relative(mount["archive_path"]).parts[0] != "hostfs":
+        if relative(mount["archive_path"], posix=True).parts[0] != "hostfs":
             raise ValueError("Invalid mount path")
     with manifest.open() as stream:
         for expected, actual in zip_longest(map(json.loads, stream), records(stage / "hostfs")):
@@ -97,18 +102,20 @@ def space(folder, needed):
         raise ValueError("Insufficient recovery space")
 
 
-def relative(name):
-    if not name or "\\" in name or any(x in ("", ".", "..") for x in name.split("/")):
+def relative(name, *, posix=False):
+    # Linux tar and local paths treat a backslash as a literal character.
+    if not name or (not posix and "\\" in name) or any(x in ("", ".", "..") for x in name.split("/")):
         raise ValueError("Invalid path")
     return Path(name)
 
 
-def check_tar(path, *, extracting=True):
+def check_tar(path, *, extracting=True, partial_legacy=False):
+    omitted = []
     seen, links = set(), set()
     total = 0
     with tarfile.open(path, "r:") as archive:
         for member in archive:
-            name = relative(member.name)
+            name = relative(member.name, posix=True)
             if name in seen:
                 raise ValueError("Duplicate path")
             if name.parts[0] != "hostfs":
@@ -116,12 +123,14 @@ def check_tar(path, *, extracting=True):
                     raise ValueError("Invalid metadata")
             elif len(name.parts) == 1 and not member.isdir():
                 raise ValueError("Invalid root")
-            if member.issym():
-                if external_link(name, member.linkname):
-                    raise ValueError("External link")
+            if member.issym() or member.isfifo():
+                if member.isfifo() or external_link(name, member.linkname):
+                    if not (extracting and partial_legacy):
+                        raise ValueError("Unsupported FIFO" if member.isfifo() else "External link")
+                    omitted.append(member.name)
                 links.add(name)
             elif member.islnk():
-                target = relative(member.linkname)
+                target = relative(member.linkname, posix=True)
                 if target not in seen or target in links or target.parts[0] != "hostfs":
                     raise ValueError("Invalid hardlink")
             elif not (member.isdir() or member.isfile()):
@@ -132,11 +141,14 @@ def check_tar(path, *, extracting=True):
         raise ValueError("Linked parent")
     if not any(p.parts[0] == "hostfs" for p in seen):
         raise ValueError("Missing tree")
+    if omitted and (Path("restore_map.json") in seen or Path("files.jsonl") in seen):
+        raise ValueError("Cannot skip entries in a mapped backup")
     if extracting:
         space(path.parent, total)
+    return omitted
 
 
-def unpack(file, out, password):
+def unpack(file, out, password, *, partial_legacy=False):
     if not password or "\n" in password or "\r" in password:
         raise ValueError("Password required")
 
@@ -176,10 +188,17 @@ def unpack(file, out, password):
         if len(members) != 1:
             raise ValueError("Ambiguous archive")
         tar = out / "hostfs.tar"
-        check_tar(tar)
-        subprocess.run(["tar", "--numeric-owner", "--xattrs", "--acls", "-xpf", str(tar)],
+        omitted = check_tar(tar, partial_legacy=partial_legacy)
+        exclusions = [f"--exclude={name}" for name in omitted]
+        subprocess.run(["tar", "--numeric-owner", "--xattrs", "--acls", "--no-wildcards",
+                        "--anchored", *exclusions, "-xpf", str(tar)],
                        cwd=out, check=True, timeout=3600, stderr=subprocess.PIPE)
         tar.unlink()
+        if omitted:
+            if any(os.path.lexists(out / name) for name in omitted):
+                raise ValueError("Unexpected extracted entry")
+            save_json(out / "omissions.json", omitted)
+            return "partial_legacy"
         if (out / "restore_map.json").exists() or (out / "files.jsonl").exists():
             verify(out)
             return "mapped"
@@ -222,7 +241,7 @@ class Recovery:
             names = [p.name for p in self.root.glob("*.7z") if p.is_file() and not p.is_symlink()]
         return sorted([n for n in names if re.fullmatch(r"[\w][\w. -]*\.7z", n)], reverse=True)
 
-    def prepare(self, name, cloud, password):
+    def prepare(self, name, cloud, password, *, partial_legacy=False):
         with Job(self.root) as job:
             if job.path.exists() or name not in self.catalog(cloud):
                 raise ValueError("Unavailable source")
@@ -243,7 +262,7 @@ class Recovery:
                 if item and (not cloud or item["target"] == self.engine._get_rclone_target_path()):
                     if file.stat().st_size != item["size"] or digest(file) != item["hashes"]["sha256"]:
                         raise ValueError("Archive mismatch")
-                layout = unpack(file, output, password)
+                layout = unpack(file, output, password, partial_legacy=partial_legacy)
                 return self.finish(output, name, layout)
 
     def finish(self, output, name, layout):
@@ -257,7 +276,7 @@ class Recovery:
         with Job(self.root) as job:
             if job.path.exists() or result / "result.json" not in self.ready():
                 raise ValueError("Unavailable result")
-            path = relative(selection)
+            path = relative(selection, posix=True)
             if path.parts[0] != "hostfs":
                 raise ValueError("Select a restored path")
             src = result / path

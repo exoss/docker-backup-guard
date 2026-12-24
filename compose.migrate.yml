@@ -1,7 +1,7 @@
 # Run separately from the dashboard, while both application versions are stopped.
 services:
   migrate:
-    build: .
+    image: ${GUARD_IMAGE:-ghcr.io/exoss/docker-backup-guard:2.1.0}
     network_mode: none
     entrypoint: ["python", "-m", "app.migrate"]
     command: ["check"]

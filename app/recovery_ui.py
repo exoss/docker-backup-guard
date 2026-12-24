@@ -7,7 +7,7 @@ from itertools import islice
 import streamlit as st
 
 from app.languages import get_text
-from app.recovery import Recovery
+from app.recovery import Recovery, live_eligible
 from app.restic import Restic
 from app.security import decrypt_value
 
@@ -66,10 +66,12 @@ def show_recovery(engine, lang):
         name = st.selectbox(label("archive"), names)
         with st.form("restore_form", clear_on_submit=True):
             password = st.text_input(label("password"), type="password")
+            partial_legacy = st.checkbox(label("partial_legacy"))
             if st.form_submit_button(label("prepare")):
                 password = password or decrypt_value(os.getenv("BACKUP_PASSWORD"))
                 executor = ThreadPoolExecutor(max_workers=1)
-                st.session_state.restore_future = executor.submit(reader.prepare, name, cloud, password)
+                st.session_state.restore_future = executor.submit(
+                    reader.prepare, name, cloud, password, partial_legacy=partial_legacy)
                 executor.shutdown(wait=False)
                 st.rerun()
 
@@ -84,14 +86,21 @@ def show_recovery(engine, lang):
     folder = record.parent
     info = json.loads(record.read_text())
     st.code(str(folder))
+    if info["layout"] == "partial_legacy":
+        st.warning(label("partial"))
+        st.code((folder / "omissions.json").read_text())
     if info["layout"] == "portainer":
         st.info(label("portainer"))
         return
     paths = ["hostfs"]
+    can_replace = False
     if (folder / "restore_map.json").exists():
         meta = json.loads((folder / "restore_map.json").read_text())
-        if meta["capture"] != "complete" or info["name"].startswith("Partial_"):
+        can_replace = live_eligible(meta, info["name"])
+        if not can_replace:
             st.warning(label("partial"))
+        if meta.get("omissions"):
+            st.code("\n".join(meta["omissions"]))
         for mount in meta["mounts"]:
             paths.append(mount["archive_path"])
             services = [f"{c['project'] or '-'}/{c['service']}" for c in mount["consumers"]]
@@ -112,7 +121,7 @@ def show_recovery(engine, lang):
         except Exception:
             st.error(label("failed"))
 
-    if (folder / "restore_map.json").exists() and meta["capture"] == "complete" and not info["name"].startswith("Partial_"):
+    if can_replace:
         with st.expander(label("live")):
             st.warning(label("approval"))
             mounts = [m["source"] for m in meta["mounts"]]

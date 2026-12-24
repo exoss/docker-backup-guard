@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,9 +17,32 @@ def external_link(name, link):
     return Path(os.path.normpath(name.parent / link)).parts[:1] != ("hostfs",)
 
 
-def exclude_external_links(tree):
-    """Remove unsupported links only from the staged tar tree."""
-    issues = []
+def mounted_sources(info=Path("/proc/self/mountinfo")):
+    """A parent created solely to hold a nested bind is not a source."""
+    def decode(match):
+        return chr(int(match.group(1), 8))
+
+    with info.open(errors="surrogateescape") as stream:
+        return {Path(re.sub(r"\\([0-7]{3})", decode, line.split()[4])) for line in stream}
+
+
+def covered(source, mounts):
+    path = Path(source)
+    if not path.is_relative_to("/hostfs") and not path.is_relative_to("/var/lib/docker/volumes"):
+        return True
+    return path in mounts or any(parent in mounts and parent != Path("/") for parent in path.parents)
+
+
+def approved_omissions():
+    values = json.loads(os.getenv("APPROVED_OMISSIONS") or "[]")
+    if not isinstance(values, list) or not all(isinstance(v, str) and v.startswith("hostfs/") for v in values):
+        raise ValueError("APPROVED_OMISSIONS must list exact hostfs/ paths")
+    return set(values)
+
+
+def exclude_unsupported(tree, approved, *, incremental):
+    """Remove unsupported entries only from staging."""
+    issues, omissions = [], []
 
     def on_error(error):
         raise error
@@ -27,10 +51,22 @@ def exclude_external_links(tree):
         for entry in files:
             path = folder / entry
             name = path.relative_to(tree.parent)
-            if path.is_symlink() and external_link(name, os.readlink(path)):
-                path.unlink()
-                issues.append(f"Excluded external link: {name}")
-    return issues
+            mode = path.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                if incremental or not external_link(name, os.readlink(path)):
+                    continue
+                reason = "external link"
+            elif stat.S_ISREG(mode):
+                continue
+            else:
+                reason = "special file"
+            path.unlink()
+            message = f"Excluded {reason}: {name}"
+            if str(name) in approved:
+                omissions.append(str(name))
+            else:
+                issues.append(message)
+    return issues, omissions
 
 
 def roots(paths):
@@ -67,16 +103,31 @@ def copy_path(source, tree, timeout):
     subprocess.run(["cp", "-aT", "--", source, str(dest)], check=True, timeout=timeout)
 
 
+def source_size(path, timeout):
+    for attempt in range(2):
+        try:
+            result = subprocess.run(["du", "-sb", "--", path], capture_output=True,
+                                    timeout=timeout, check=True)
+            return int(result.stdout.split()[0])
+        except subprocess.CalledProcessError:
+            # A running application may remove files during the first scan.
+            if attempt:
+                raise
+
+
 def check_space(root, paths):
     reserve = max(0, int(os.getenv("MIN_FREE_MB", "512"))) * 1024**2
+    timeout = max(1, int(os.getenv("SCAN_TIMEOUT_SECONDS", "300")))
     size = 0
+    failed = []
     for path in roots(paths):
-        if os.path.lexists(path):
-            result = subprocess.run(["du", "-sb", "--", path], capture_output=True,
-                                    timeout=300, check=True)
-            size += int(result.stdout.split()[0])
+        try:
+            size += source_size(path, timeout)
+        except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+            failed.append(Path(path))
     if shutil.disk_usage(root).free <= reserve + 3 * size:
         raise RuntimeError("Insufficient disk space")
+    return failed
 
 
 @dataclass

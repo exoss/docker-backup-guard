@@ -1,4 +1,5 @@
 """Fail before starting either process if a previous installation is incomplete."""
+import os
 import sys
 
 from dotenv import dotenv_values
@@ -13,6 +14,8 @@ def check(layout):
         return
     config = dotenv_values(layout.config, interpolate=layout.legacy)
     if layout.legacy:
+        if "BACKUP_PASSWORD" not in config and os.getenv("BACKUP_PASSWORD"):
+            config["BACKUP_PASSWORD"] = os.environ["BACKUP_PASSWORD"]
         print("v1.3 compatibility mode. Settings are read-only. See the migration guide.", flush=True)
         if config.get("RCLONE_CONFIG_PATH", "") not in ("", "/app/rclone.conf",
                                                        "/app/rclone.conf/rclone.conf"):

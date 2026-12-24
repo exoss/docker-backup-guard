@@ -1,6 +1,7 @@
 import json
 import os
 import secrets
+import socket
 import shutil
 import subprocess
 import sys
@@ -86,6 +87,90 @@ class TestWorkflow(unittest.TestCase):
         self.failure()
         self.c.stop.assert_not_called()
 
+    def test_nested_bind_does_not_cover_parent(self):
+        from app.snapshot import covered, mounted_sources
+        info = self.root / "mountinfo"
+        info.write_text("1 2 0:1 / / rw - overlay overlay rw\n"
+                        r"2 1 1:1 / /hostfs/srv/a\040b ro - ext4 /dev/test ro" + "\n")
+        mounts = mounted_sources(info)
+        self.assertFalse(covered("/hostfs/srv", mounts))
+        self.assertTrue(covered("/hostfs/srv/a b/child", mounts))
+        self.assertTrue(covered("/hostfs/srv", {Path("/hostfs")}))
+
+    @patch("app.engine.ArchiveStore")
+    def test_missing_mount_keeps_other_containers(self, store):
+        store.return_value.retry.return_value = []
+        missing = Mock(id="def", status="running", labels=self.c.labels)
+        missing.name = "missing"
+        missing.attrs = {"Mounts": [{"Source": "/missing", "Destination": "/data", "Type": "bind"}]}
+        self.engine.get_backup_candidates.return_value.append(missing)
+        self.engine.get_container_volumes.side_effect = lambda c: [
+            str(self.source if c is self.c else self.root / "missing")]
+        (self.source / "document").write_text("kept")
+        self.assertFalse(self.engine.perform_backup())
+        self.assertEqual(self.state()["last_status"], "partial")
+        missing.stop.assert_not_called()
+        self.c.start.assert_called_once()
+        self.assertTrue(store.return_value.publish.call_args.args[2])
+        store.return_value.prune.assert_not_called()
+
+    @patch("app.engine.ArchiveStore")
+    def test_special_files_and_explicit_exceptions(self, store):
+        store.return_value.retry.return_value = []
+        store.return_value.publish.side_effect = lambda path, *_: path.rename(self.output / path.name)
+        os.mkfifo(self.source / "pipe")
+        (self.source / "data").write_text("kept")
+        (self.source / "timezone").symlink_to("/etc/localtime")
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.bind(str(self.source / "ipc"))
+            self.assertFalse(self.engine.perform_backup())
+            self.assertEqual(self.state()["last_status"], "partial")
+            self.assertEqual(len(self.state()["issues"]), 3)
+            store.return_value.prune.assert_not_called()
+            allowed = ["hostfs" + str(self.source / name) for name in ("pipe", "ipc", "timezone", "data")]
+            with patch.dict(os.environ, APPROVED_OMISSIONS=json.dumps(allowed)):
+                self.assertTrue(self.engine.perform_backup())
+        self.assertTrue((self.source / "pipe").is_fifo())
+        self.assertTrue((self.source / "ipc").is_socket())
+        archive, = self.output.glob("Backup_*.7z")
+        subprocess.run(["7z", "x", str(archive)], input=self.password + "\n",
+                       text=True, capture_output=True, check=True, cwd=self.root)
+        subprocess.run(["tar", "-xf", "hostfs.tar"], check=True, cwd=self.root)
+        tree = self.root / "hostfs" / str(self.source).lstrip("/")
+        self.assertEqual([entry.name for entry in tree.iterdir()], ["data"])
+
+    def test_transient_scan_failure_is_retried(self):
+        from app.snapshot import source_size
+        with patch("app.snapshot.subprocess.run", side_effect=[
+                subprocess.CalledProcessError(1, "du"), Mock(stdout=b"11\tdata")]) as run:
+            self.assertEqual(source_size("/data", 10), 11)
+            self.assertEqual(run.call_count, 2)
+
+    @patch("app.engine.ArchiveStore")
+    def test_scan_timeout_does_not_cancel_other_sources(self, store):
+        store.return_value.retry.return_value = []
+        slow = self.root / "slow"
+        slow.mkdir()
+        (self.source / "good").write_text("kept")
+        self.engine.get_container_volumes.return_value.append(str(slow))
+
+        def size(path, timeout):
+            self.assertEqual(timeout, 17)
+            if path == str(slow):
+                raise subprocess.TimeoutExpired("du", timeout)
+            return 4
+
+        with patch.dict(os.environ, SCAN_TIMEOUT_SECONDS="17"), patch("app.snapshot.source_size", size):
+            self.assertFalse(self.engine.perform_backup())
+        self.assertIn("slow", self.state()["issues"][0])
+        self.assertEqual(self.state()["last_status"], "partial")
+        store.return_value.prune.assert_not_called()
+
+    def test_every_scan_failed_keeps_services_running(self):
+        with patch("app.snapshot.source_size", side_effect=OSError):
+            self.failure()
+        self.c.stop.assert_not_called()
+
     def test_bad_key(self):
         with patch.dict(os.environ, BACKUP_PASSWORD="ENC(invalid)"), patch("app.security._get_key", side_effect=ValueError):
             self.failure()
@@ -108,6 +193,7 @@ class TestWorkflow(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("7z"), "requires 7z")
     def test_upload_timeout_and_restore(self):
+        (self.source / r"a\b.txt").write_text("literal")
         file = self.source / "config"
         file.write_bytes(os.urandom(300))
         file.chmod(0o640)

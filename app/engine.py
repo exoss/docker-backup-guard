@@ -10,7 +10,8 @@ import re
 from app.archives import ArchiveStore, save_json
 from app.recovery import check_tar, write_map
 from app.restic import Restic
-from app.snapshot import Job, Snapshot, check_space, copy_path, exclude_external_links, plan_groups, roots
+from app.snapshot import (Job, Snapshot, approved_omissions, check_space, copy_path,
+                          covered, exclude_unsupported, mounted_sources, plan_groups, roots)
 import shutil
 import subprocess
 import requests
@@ -414,6 +415,8 @@ class BackupEngine:
         tree = stage / "hostfs"
         tree.mkdir()
         result = Snapshot()
+        mounts = mounted_sources()
+        approved = approved_omissions()
         paths = {}
         for container in candidates:
             try:
@@ -424,6 +427,8 @@ class BackupEngine:
                     # and would omit a mounted target beyond a linked ancestor.
                     if os.path.realpath(source) != os.path.normpath(source):
                         result.errors.append(f"Symlink mount: {source}")
+                    elif not covered(source, mounts) or not os.path.exists(source):
+                        result.errors.append(f"Mount source unavailable: {source}")
                     else:
                         sources.append(source)
                 paths[container.id] = roots(sources)
@@ -432,19 +437,22 @@ class BackupEngine:
             except Exception:
                 paths[container.id] = []
                 result.errors.append(f"Inspection failed: {container.name}")
-        # Missing allowlisted bind mounts must not cause needless service downtime.
-        for sources in paths.values():
-            for source in sources:
-                if not os.path.exists(source):
-                    raise RuntimeError(f"Mount source unavailable: {source}")
+        failed = check_space(self.backup_root, [p for values in paths.values() for p in values])
+        if failed:
+            result.errors.extend(f"Size scan failed: {root}" for root in failed)
+            for key, sources in paths.items():
+                paths[key] = [p for p in sources if not any(Path(p).is_relative_to(root) for root in failed)]
+        if not any(paths.values()):
+            raise RuntimeError("No accessible sources: " + ", ".join(result.issues()))
         groups = {name: [c.id for c in group]
                   for name, group in self._group_containers(candidates).items()}
         by_id = {c.id: c for c in candidates}
         plans = plan_groups(groups, paths)
         timeout = max(1, int(os.getenv("COPY_TIMEOUT_SECONDS", "300")))
-        check_space(self.backup_root, [p for values in paths.values() for p in values])
         for ids in plans:
-            members = [by_id[key] for key in ids]
+            members = [by_id[key] for key in ids if paths[key]]
+            if not members:
+                continue
             if progress:
                 progress(get_text(lang, "progress_stopping").format(
                     group=", ".join(c.name for c in members)))
@@ -455,10 +463,12 @@ class BackupEngine:
                 break
         if not result.copied:
             raise RuntimeError("No data copied: " + ", ".join(result.issues()))
-        if not incremental:
-            result.errors.extend(exclude_external_links(tree))
-        write_map(stage, candidates, result.copied, result.issues(),
-                  "single" if container_id else "full")
+        problems, omissions = exclude_unsupported(tree, approved, incremental=incremental)
+        result.errors.extend(problems)
+        for path in omissions:
+            self._log(f"Approved omission: {path}", "WARNING")
+        write_map(stage, [c for c in candidates if paths[c.id]], result.copied, result.issues(),
+                  "single" if container_id else "full", omissions=omissions)
         if incremental:
             return stage, result.issues(), len(candidates)
         subprocess.run(["tar", "--format=posix", "--numeric-owner", "--acls", "--xattrs",

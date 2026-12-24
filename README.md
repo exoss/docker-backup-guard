@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54)
 ![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=for-the-badge&logo=Streamlit&logoColor=white)
 ![Rclone](https://img.shields.io/badge/Rclone-333333?style=for-the-badge&logo=rclone&logoColor=white)
-![Version](https://img.shields.io/badge/version-v2.1.0--rc.2-blue?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-v2.1.0-blue?style=for-the-badge)
 
 **Docker Backup Guard** is a robust, user-friendly backup automation tool for Docker containers. It combines a modern web interface with powerful background workers to ensure your data is safe, encrypted, and synced to the cloud.
 
@@ -44,7 +44,7 @@ Run these commands from the checked-out release. Keep the supplied Compose file 
 ```sh
 umask 077
 mkdir -p config/guard keys backups logs
-docker compose build
+docker compose pull
 docker compose run --rm --no-deps docker-backup-guard python -m app.access
 ```
 
@@ -58,16 +58,17 @@ docker compose run --rm --no-deps docker-backup-guard python -m app.access
 
 For v1.3.0, follow the [upgrade and rollback guide](docs/UPGRADE.md) before starting the new Compose project. The new image can temporarily read the original mounts with dashboard editing disabled. Switching to the new Compose file requires an offline migration. Keep the original Compose file, image, settings, archive password and key.
 
-Stop the old stack after all jobs finish. From the project root with the original data directories, run the following for the stock v1.3.0 mounts.
+Pin both old images with `tools/preserve_legacy.sh` as described in the guide, then stop the stack after all jobs finish. From the project root with the original data directories, run the following for the stock v1.3.0 mounts.
 
 ```sh
 umask 077
 mkdir -p config/guard keys migration
-docker compose --env-file /dev/null -f compose.migrate.yml run --build --rm --no-deps migrate check
+docker compose --env-file /dev/null pull
+docker compose --env-file /dev/null -f compose.migrate.yml run --rm --no-deps migrate check
 docker compose --env-file /dev/null -f compose.migrate.yml run --rm --no-deps migrate apply
 ```
 
-Add explicit read-only source mounts as described above before starting the scheduler. For a missing or weak dashboard login, run `docker compose --env-file /dev/null run --build --rm --no-deps docker-backup-guard python -m app.settings`. Verify a backup and sample recovery before retiring the old setup. Keep the snapshot private. Rollback switches configuration only and cannot undo backup retention or cloud changes.
+Add explicit read-only source mounts as described above before starting the scheduler. For a missing or weak dashboard login, run `docker compose --env-file /dev/null run --rm --no-deps docker-backup-guard python -m app.settings`. Verify a backup and sample recovery before retiring the old setup. Keep the snapshot private. Rollback switches configuration only and cannot undo backup retention or cloud changes.
 
 ### Dependency maintenance
 
@@ -138,7 +139,15 @@ If you don't have an `rclone.conf` yet:
 
 ## Release channels
 
-Build this candidate locally from its tag. Stable versions update `latest`. The `edge` tag follows the default branch. Pre-release tags are intended for isolated testing.
+Compose uses `ghcr.io/exoss/docker-backup-guard:2.1.0` for both migration and the application. This version must be published before pulling. The release workflow leaves `latest` unchanged. The `edge` tag follows the default branch.
+
+For a local build before publication, replace the pull step with these commands in the same shell.
+
+```sh
+export GUARD_IMAGE=docker-backup-guard:local
+docker build -t "$GUARD_IMAGE" .
+docker compose --env-file /dev/null pull socket-proxy
+```
 
 ---
 
@@ -175,11 +184,14 @@ Set the following options in the environment or config file. Restart the service
 | `RCLONE_TIMEOUT_SECONDS` | 10800 | Timeout per transfer or remote verification |
 | `COPY_TIMEOUT_SECONDS` | 300 | Timeout per source path |
 | `MIN_KEEP_BACKUPS` | 2 | Minimum verified copies per scope, at least one |
+| `SCAN_TIMEOUT_SECONDS` | 300 | Maximum seconds for each source size scan. Failed roots are skipped and reported. |
 | `MIN_FREE_MB` | 512 | Free space reserve in MiB beyond the estimated three copies of source data |
 
 Persist `/backups` across restarts. Keep `keys/secret.key` separately. The backup directory contains the job journal, the upload index and pending archives. Keep the backup password and a protected key copy off the server. Losing the key prevents reading encrypted settings. Restore the original key before retrying.
 
 A full run includes stopped labeled containers, groups overlapping mounts, stops active members, copies data and restarts services before compression. Previously stopped members stay stopped. A symlink anywhere in the mount source path is reported as incomplete. Tar archives retain links inside the archive tree. Excluded external links produce a partial backup. New filesystem archives contain `hostfs.tar` inside encrypted 7z. The engine tests the archive and compares remote size and hashes. Without a common hash, verification downloads the object again. Budget for extra bandwidth and temporary disk use.
+
+A missing mount or unsupported entry makes the run partial when other sources are available. Containers with no accessible sources stay running. The engine skips sockets and FIFOs in staging. External symlinks are excluded from tar. Restic retains symlinks. Review persistent exclusions before adding an exact list such as `APPROVED_OMISSIONS=["hostfs/srv/mail/run.sock"]` to `config.env`. This only acknowledges unsupported entries. It never excludes a regular file. Approved omissions are recorded in the recovery map and allow normal expiry, but prevent live directory replacement.
 
 Failed uploads stay local for retry on the next run. Keep the same rclone destination until pending uploads finish. A missing pending file or changed target suspends automatic expiry. Investigate the archive index and preserve all remaining copies before manual reconciliation. Monitor free space and investigate persistent failures. Only verified uploads release their local copy. Expiry applies to indexed, complete remote backups separately for full runs, individual container IDs and Portainer. Partial and legacy archives require manual review. A partial backup never triggers expiry. Only full runs signal monitor success. If notification delivery fails, other failed jobs can also signal monitor failure.
 
@@ -216,6 +228,8 @@ A clean installation can run the following commands inside the image without a D
 python -m app.recover --cloud
 python -m app.recover --cloud --archive Backup_example.7z --password-file /run/secrets/archive
 ```
+
+For unmapped v1.3 tar archives, the optional `--partial-legacy` flag or the corresponding Recovery checkbox skips external symlinks and FIFOs. Review `omissions.json` in the output directory. Default extraction remains strict. Mapped archives cannot use this exception. Older backups without a recovery map support offline recovery only.
 
 Omit `--cloud` for local archives and `--password-file` for an interactive prompt. Set `BACKUP_SOURCE_ID` to a stable, unique machine name before creating mapped archives. See [format limitations](v1.5.0_RELEASE_NOTES.md) and [disaster recovery design](docs/RECOVERY.md).
 
