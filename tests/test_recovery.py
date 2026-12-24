@@ -45,6 +45,15 @@ class RecoveryTests(unittest.TestCase):
                         "restore_map.json", "files.jsonl"], cwd=self.stage, check=True)
         self.pack("hostfs.tar")
 
+    def test_map_omits_missing_child_of_copied_mount(self):
+        mounts = [dict(Source=source, Destination="/data", Type="bind")
+                  for source in ("/opt/demo", "/opt/demo/localtime")]
+        container = SimpleNamespace(attrs={"Mounts": mounts}, name="demo", labels={})
+        write_map(self.stage, [container], ["/hostfs/opt/demo"], ["excluded link"], "full")
+        meta = verify(self.stage)
+        self.assertEqual([m["source"] for m in meta["mounts"]], ["/opt/demo"])
+        self.assertEqual(meta["capture"], "partial")
+
     def test_roundtrip(self):
         self.mapped()
         self.assertEqual(self.reader.catalog(False), ["Backup_demo.7z"])
@@ -86,6 +95,23 @@ class RecoveryTests(unittest.TestCase):
                     archive.addfile(tarfile.TarInfo(name), io.BytesIO())
                 with self.assertRaises(ValueError):
                     check_tar(path)
+
+    def test_failed_or_short_export_is_never_published(self):
+        from unittest.mock import patch
+        self.mapped()
+        result = self.reader.prepare("Backup_demo.7z", False, self.key)
+        for interrupted in (True, False):
+            def copy(args, **kwargs):
+                Path(args[-1]).write_bytes(b"x")
+                if interrupted:
+                    raise subprocess.CalledProcessError(1, args)
+
+            with patch("app.recovery.subprocess.run", copy):
+                with self.assertRaises(subprocess.CalledProcessError if interrupted else ValueError):
+                    self.reader.export(result, "hostfs/opt/demo/config")
+            self.assertEqual(list(self.reader.workspace.iterdir()), [result])
+        target = self.reader.export(result, "hostfs/opt/demo")
+        self.assertEqual((target / "demo/config").read_bytes(), self.file.read_bytes())
 
     def test_selected_file_export(self):
         self.mapped()

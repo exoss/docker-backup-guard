@@ -11,6 +11,23 @@ from app.scheduler_service import _prepare_heartbeat_url, send_heartbeat
 from app import scheduler_service
 
 class TestSchedulerService(unittest.TestCase):
+    @patch.object(scheduler_service, "MARKER")
+    @patch.object(scheduler_service, "BackupEngine")
+    @patch.object(scheduler_service, "schedule")
+    def test_heartbeat_change_keeps_backup_job(self, jobs, engine, marker):
+        env = scheduler_service.os.environ
+        with patch.dict(env, SCHEDULE_ENABLE="true", SCHEDULE_TIME="03:00",
+                        HEARTBEAT_INTERVAL="1", HEARTBEAT_URL="https://example.com",
+                        BACKUP_MODE="full"), patch.object(scheduler_service, "load_dotenv"), \
+                patch.object(scheduler_service.time, "sleep", side_effect=[None, None, KeyboardInterrupt]):
+            jobs.run_pending.side_effect = lambda: env.update(HEARTBEAT_INTERVAL="2")
+            with self.assertRaises(KeyboardInterrupt):
+                scheduler_service.scheduler_loop()
+        jobs.every.return_value.day.at.assert_called_once_with("03:00")
+        self.assertEqual(jobs.run_pending.call_count, 2)
+        self.assertEqual([call.args for call in jobs.clear.call_args_list],
+                         [("backup",), ("heartbeat",), ("heartbeat",)])
+
     def test_prepare_heartbeat_url_empty(self):
         self.assertEqual(_prepare_heartbeat_url(""), "")
         self.assertEqual(_prepare_heartbeat_url(None), "")

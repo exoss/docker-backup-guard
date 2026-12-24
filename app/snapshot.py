@@ -12,6 +12,27 @@ from uuid import uuid4
 from app.archives import finish_handoff, save_json
 
 
+def external_link(name, link):
+    return Path(os.path.normpath(name.parent / link)).parts[:1] != ("hostfs",)
+
+
+def exclude_external_links(tree):
+    """Remove unsupported links only from the staged tar tree."""
+    issues = []
+
+    def on_error(error):
+        raise error
+
+    for folder, _, files in tree.walk(on_error=on_error):
+        for entry in files:
+            path = folder / entry
+            name = path.relative_to(tree.parent)
+            if path.is_symlink() and external_link(name, os.readlink(path)):
+                path.unlink()
+                issues.append(f"Excluded external link: {name}")
+    return issues
+
+
 def roots(paths):
     result = []
     for path in sorted(set(map(os.path.normpath, paths))):
@@ -37,6 +58,9 @@ def plan_groups(groups, paths):
 
 
 def copy_path(source, tree, timeout):
+    # A stop hook can replace a mount after the initial inventory.
+    if os.path.realpath(source) != os.path.normpath(source):
+        raise OSError("Mount path changed to a symlink")
     relative = source.removeprefix("/hostfs/").lstrip("/")
     dest = tree / relative
     dest.parent.mkdir(parents=True, exist_ok=True)

@@ -14,7 +14,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.archives import save_json
-from app.snapshot import Job
+from app.snapshot import Job, external_link
 
 
 def digest(path):
@@ -55,6 +55,10 @@ def write_map(stage, containers, copied, issues, scope):
             src = os.path.normpath(mount["Source"])
             resolved = src if src.startswith("/var/lib/docker/volumes/") else "/hostfs" + src
             if not any(Path(resolved).is_relative_to(root) for root in copied):
+                continue
+            # A copied ancestor need not contain an excluded child mount.
+            staged = stage / "hostfs" / src.lstrip("/")
+            if staged.resolve() != staged.absolute() or not staged.exists():
                 continue
             item = mounts.setdefault(src, dict(source=src, type=mount["Type"],
                 volume=mount.get("Name"), driver=mount.get("Driver"),
@@ -99,7 +103,7 @@ def relative(name):
     return Path(name)
 
 
-def check_tar(path):
+def check_tar(path, *, extracting=True):
     seen, links = set(), set()
     total = 0
     with tarfile.open(path, "r:") as archive:
@@ -113,8 +117,7 @@ def check_tar(path):
             elif len(name.parts) == 1 and not member.isdir():
                 raise ValueError("Invalid root")
             if member.issym():
-                dest = os.path.normpath(name.parent / member.linkname)
-                if Path(dest).parts[:1] != ("hostfs",):
+                if external_link(name, member.linkname):
                     raise ValueError("External link")
                 links.add(name)
             elif member.islnk():
@@ -129,7 +132,8 @@ def check_tar(path):
         raise ValueError("Linked parent")
     if not any(p.parts[0] == "hostfs" for p in seen):
         raise ValueError("Missing tree")
-    space(path.parent, total)
+    if extracting:
+        space(path.parent, total)
 
 
 def unpack(file, out, password):
@@ -262,6 +266,16 @@ class Recovery:
             if (result / "restore_map.json").exists():
                 verify(result)
             target = self.workspace / ("export-" + uuid4().hex)
-            target.mkdir(mode=0o700)
-            subprocess.run(["cp", "-aT", "--", str(src), str(target / src.name)], check=True)
+            with tempfile.TemporaryDirectory(dir=self.workspace) as work:
+                staged = Path(work) / "out"
+                staged.mkdir(mode=0o700)
+                copy = staged / src.name
+                subprocess.run(["cp", "-aT", "--", str(src), str(copy)], check=True)
+                if src.is_dir():
+                    if copy.is_symlink() or not copy.is_dir() or any(
+                            a != b for a, b in zip_longest(records(src), records(copy))):
+                        raise ValueError("Export directory mismatch")
+                elif copy.is_symlink() or not copy.is_file() or digest(src) != digest(copy):
+                    raise ValueError("Export file mismatch")
+                staged.rename(target)
             return target
