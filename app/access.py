@@ -8,6 +8,7 @@ import secrets
 from threading import Lock
 import time
 
+from app.layout import CURRENT
 from app.security import atomic_write, decrypt_value, KEY_FILE
 
 audit = logging.getLogger("guard.access")
@@ -25,6 +26,9 @@ def fingerprint(*parts):
 
 
 def issue_ticket():
+    CURRENT.check_start()
+    if CURRENT.previous_install():
+        raise SystemExit("Existing backup data. Use the migration helper or reset the login locally.")
     token = secrets.token_urlsafe(32)
     atomic_write(TICKET, fingerprint(token))
     return token

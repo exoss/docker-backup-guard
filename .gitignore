@@ -13,3 +13,5 @@ logs/
 keys/
 config/guard/
 .streamlit/secrets.toml
+migration/
+rclone.conf

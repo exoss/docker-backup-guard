@@ -11,18 +11,18 @@ from app import access, engine, settings
 from app.recovery_ui import show_recovery
 from app import api_handlers
 from app.languages import get_text
+from app.layout import CURRENT
 from app.security import atomic_write, decrypt_value, SecretError
 
 # Constants
-ENV_FILE = ".env"
 APP_VERSION = "v2.1.0-rc.2"
 
 
 def load_config():
     # Always reload before authorizing a rerun, including after password rotation.
     path = get_env_path()
-    values = dotenv_values(path, interpolate=False)
-    if os.path.isdir(ENV_FILE):
+    values = dotenv_values(path, interpolate=CURRENT.legacy)
+    if CURRENT.config.is_file() or CURRENT.legacy:
         # The mounted file is authoritative. Removed credentials must not linger.
         for key in ("WEB_UI_USERNAME", "WEB_UI_PASSWORD", "BACKUP_PASSWORD"):
             if key not in values:
@@ -31,11 +31,8 @@ def load_config():
 
 
 def get_env_path():
-    """Determines the correct path for the .env file."""
-    # If .env is a directory (Docker mount issue), use a file inside it
-    if os.path.isdir(ENV_FILE):
-        return os.path.join(ENV_FILE, "config.env")
-    return ENV_FILE
+    return str(CURRENT.config)
+
 
 def save_env(updates):
     try:
@@ -272,6 +269,8 @@ def show_dashboard():
         st.rerun()
 
     st.title(get_text(lang, "header_dashboard"))
+    if CURRENT.legacy:
+        st.warning(get_text(lang, "legacy_config"))
     
     backup_engine = engine.BackupEngine()
 
@@ -375,9 +374,10 @@ def show_dashboard():
         def toggle_edit():
             st.session_state.settings_edit_mode = not st.session_state.settings_edit_mode
             
-        st.toggle(get_text(lang, "toggle_edit"), value=st.session_state.settings_edit_mode, on_change=toggle_edit)
+        st.toggle(get_text(lang, "toggle_edit"), value=st.session_state.settings_edit_mode,
+                  on_change=toggle_edit, disabled=CURRENT.legacy)
         
-        disabled = not st.session_state.settings_edit_mode
+        disabled = CURRENT.legacy or not st.session_state.settings_edit_mode
         st.info(get_text(lang, "blank_keeps"))
         with st.form("settings_editor", clear_on_submit=True):
             # Language Selection
@@ -527,7 +527,7 @@ def show_dashboard():
             replacement = st.text_area(get_text(lang, "label_rclone_content"), height=200,
                                        disabled=disabled)
             if st.form_submit_button(get_text(lang, "btn_save_rclone"), disabled=disabled):
-                if replacement.strip():
+                if not CURRENT.legacy and replacement.strip():
                     atomic_write(settings.RCLONE, replacement)
                     st.success(get_text(lang, "status_rclone_saved"))
 
@@ -624,6 +624,10 @@ def _run():
         lang = os.getenv("LANGUAGE", "en")
         user, stored = access.current_credentials()
         configured = os.getenv("BACKUP_PASSWORD")
+        if not configured and CURRENT.previous_install():
+            st.session_state.clear()
+            st.error(get_text(lang, "legacy_config"))
+            return
         if not configured and not stored:
             if "identity" in st.session_state:
                 st.session_state.clear()
@@ -634,7 +638,7 @@ def _run():
                 or (not stored.startswith("pbkdf2-sha256:")
                     and not access.valid_password(decrypt_value(stored)))):
             st.session_state.clear()
-            st.error(get_text(lang, "config_error"))
+            st.error(get_text(lang, "legacy_config" if CURRENT.legacy else "config_error"))
             return
         if not check_password():
             return

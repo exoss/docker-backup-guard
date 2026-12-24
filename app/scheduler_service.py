@@ -11,6 +11,7 @@ import urllib.parse
 import urllib3
 import warnings
 from dotenv import load_dotenv
+from app.layout import CURRENT
 from app.config import get_env_bool, require_success
 from app.engine import BackupEngine
 from app.restic import Restic
@@ -133,7 +134,7 @@ def scheduler_loop():
         try:
             # 1. Reload Configuration
             # Handle Docker volume mount edge case where .env might be a dir
-            env_path = ".env/config.env" if os.path.isdir(".env") else ".env"
+            env_path = CURRENT.config
 
             # Check modification time to avoid redundant reloads
             try:
@@ -142,7 +143,7 @@ def scheduler_loop():
                 mtime = 0
 
             if mtime != last_env_mtime:
-                load_dotenv(dotenv_path=env_path, interpolate=False, override=True)
+                load_dotenv(dotenv_path=env_path, interpolate=CURRENT.legacy, override=True)
                 last_env_mtime = mtime
             
             # 2. Read Backup Settings

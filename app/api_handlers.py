@@ -6,6 +6,7 @@ import logging
 import urllib3
 import re
 from dotenv import load_dotenv
+from app.layout import CURRENT
 from app.config import get_env_bool, require_success
 from app.security import decrypt_value
 import warnings
@@ -25,8 +26,8 @@ class APIHandler:
 
     def __init__(self):
         # Load .env file
-        env_path = ".env/config.env" if os.path.isdir(".env") else ".env"
-        load_dotenv(dotenv_path=env_path, interpolate=False)
+        env_path = CURRENT.config
+        load_dotenv(dotenv_path=env_path, interpolate=CURRENT.legacy)
         
         self.session = self._get_session()
         self.portainer_url = os.getenv("PORTAINER_URL")

@@ -4,8 +4,10 @@ from pathlib import Path
 from functools import lru_cache
 from cryptography.fernet import Fernet
 
+from app.layout import CURRENT
+
 # Store key in a persistent location (e.g., mapped volume)
-KEY_FILE = os.getenv("BACKUP_GUARD_KEY_FILE", "keys/secret.key")
+KEY_FILE = str(CURRENT.key)
 
 class SecretError(RuntimeError):
     """A configured secret cannot be safely read or stored."""
@@ -17,7 +19,7 @@ def _get_key(create=True):
         with open(KEY_FILE, "rb") as f:
             return f.read()
     except FileNotFoundError:
-        if not create:
+        if not create or CURRENT.legacy:
             raise SecretError("Missing encryption key") from None
     except Exception as e:
         print(f"Error reading encryption key from {KEY_FILE}: {e}")

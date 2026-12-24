@@ -4,16 +4,19 @@ import re
 from threading import RLock
 
 from app.access import password_hash, valid_password
+from app.layout import CURRENT
 from app.security import atomic_write, encrypt_value
 
 LOCK = RLock()
-RCLONE = "/app/.env/rclone.conf" if Path.cwd() == Path("/app") else "config/guard/rclone.conf"
+RCLONE = str(CURRENT.rclone)
 SECRETS = {"PORTAINER_TOKEN", "GOTIFY_TOKEN", "BACKUP_PASSWORD", "WEB_UI_USERNAME",
            "HEALTHCHECK_URL", "HEARTBEAT_URL"}
 WRITE_ONLY = (SECRETS - {"WEB_UI_USERNAME"}) | {"WEB_UI_PASSWORD"}
 
 
 def update_file(path, updates):
+    if CURRENT.legacy:
+        raise ValueError("Migrate the configuration before editing")
     with LOCK:
         try:
             lines = Path(path).read_text().splitlines()
@@ -62,7 +65,10 @@ def reset_login():
     from dotenv import dotenv_values
     from app.security import decrypt_value
 
-    path = Path(".env/config.env") if Path(".env").is_dir() else Path(".env")
+    if CURRENT.legacy:
+        raise SystemExit("Run the migration helper before resetting the web login.")
+    CURRENT.check_start()
+    path = CURRENT.config
     if not path.is_file():
         raise SystemExit("Use the setup command for a new installation.")
     config = dotenv_values(path, interpolate=False)

@@ -1,6 +1,7 @@
 # Dictionary containing translations for English, Turkish, and German
 TRANSLATIONS = {
     "en": {
+        "legacy_config": "Previous installation detected. Settings are read-only. Follow docs/UPGRADE.md before changing credentials or mounts.",
         "setup_code": "Setup code",
         "setup_code_help": "Generate a one-time code on the host. It expires in 15 minutes.",
         "config_error": "Check configuration, file permissions and credentials. Use at least 12 characters for the web password. Enter a new token when changing a service URL.",
@@ -206,6 +207,7 @@ TRANSLATIONS = {
     },
     
     "tr": {
+        "legacy_config": "Önceki kurulum algılandı. Ayarlar salt okunur. Giriş bilgilerini veya bağlama yollarını değiştirmeden önce docs/UPGRADE.md dosyasını izleyin.",
         "setup_code": "Kurulum kodu",
         "setup_code_help": "Sunucuda tek kullanımlık bir kod üretin. Kod 15 dakika geçerlidir.",
         "config_error": "Ayarları, dosya izinlerini ve giriş bilgilerini kontrol edin. Web parolası en az 12 karakter olmalı. Servis adresini değiştirirken yeni token girin.",
@@ -411,6 +413,7 @@ TRANSLATIONS = {
     },
 
     "de": {
+        "legacy_config": "Vorherige Installation erkannt. Einstellungen sind schreibgeschützt. Folgen Sie vor Änderungen an Zugangsdaten oder Mounts der Anleitung in docs/UPGRADE.md.",
         "setup_code": "Einrichtungscode",
         "setup_code_help": "Erzeugen Sie auf dem Host einen einmaligen Code. Er gilt 15 Minuten.",
         "config_error": "Prüfen Sie Konfiguration, Dateirechte und Anmeldedaten. Das Webpasswort muss mindestens 12 Zeichen enthalten. Bei geänderter Dienstadresse ein neues Token eingeben.",

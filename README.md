@@ -56,17 +56,18 @@ docker compose run --rm --no-deps docker-backup-guard python -m app.access
 
 ### Upgrading from an earlier release
 
-Stop the old project after its backup completes. Keep a protected copy of its configuration and keys. Prepare the new directories as above. Before the first start, migrate the following files with mode `0600`. Use the original paths from your previous mounts.
+For v1.3.0, follow the [upgrade and rollback guide](docs/UPGRADE.md) before starting the new Compose project. The new image can temporarily read the original mounts with dashboard editing disabled. Switching to the new Compose file requires an offline migration. Keep the original Compose file, image, settings, archive password and key.
 
-| Previous file | New host path |
-| --- | --- |
-| `.env` or `.env/config.env` | `config/guard/config.env` |
-| `config/rclone/rclone.conf` | `config/guard/rclone.conf` |
-| `backups/secret.key` | `keys/secret.key` |
+Stop the old stack after all jobs finish. From the project root with the original data directories, run the following for the stock v1.3.0 mounts.
 
-Keep the original encryption key. Once migration and a test recovery are verified, remove the old copy from the backup directory. Use one setting per line. Configuration variables are read literally without interpolation. Recreate your source mounts explicitly and verify that the remote name and destination match the previous configuration. The rclone path is fixed.
+```sh
+umask 077
+mkdir -p config/guard keys migration
+docker compose --env-file /dev/null -f compose.migrate.yml run --build --rm --no-deps migrate check
+docker compose --env-file /dev/null -f compose.migrate.yml run --rm --no-deps migrate apply
+```
 
-If the backup password is missing, restore the original value first. For an existing configuration with missing or short web credentials, run `docker compose run --rm --no-deps docker-backup-guard python -m app.settings` locally. Restart the service after external edits. Saved secrets are hidden. Empty secret fields preserve their values. To remove an integration, clear its URL and token in the configuration file while stopped.
+Add explicit read-only source mounts as described above before starting the scheduler. For a missing or weak dashboard login, run `docker compose --env-file /dev/null run --build --rm --no-deps docker-backup-guard python -m app.settings`. Verify a backup and sample recovery before retiring the old setup. Keep the snapshot private. Rollback switches configuration only and cannot undo backup retention or cloud changes.
 
 ### Dependency maintenance
 

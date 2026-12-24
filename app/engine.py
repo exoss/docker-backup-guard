@@ -18,6 +18,7 @@ import requests
 import urllib.parse
 from datetime import datetime
 from dotenv import load_dotenv
+from app.layout import CURRENT
 from app.api_handlers import APIHandler
 from app.config import get_env_bool, require_success
 from app.languages import get_text
@@ -60,8 +61,8 @@ class BackupEngine:
         os.makedirs(self.backup_root, exist_ok=True)
 
         # Load env
-        env_path = ".env/config.env" if os.path.isdir(".env") else ".env"
-        load_dotenv(dotenv_path=env_path, interpolate=False)
+        env_path = CURRENT.config
+        load_dotenv(dotenv_path=env_path, interpolate=CURRENT.legacy)
 
         self.rclone_config = RCLONE
         self.rclone_remote_name = os.getenv("RCLONE_REMOTE_NAME", "remote")
