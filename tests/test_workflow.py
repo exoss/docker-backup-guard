@@ -149,3 +149,25 @@ class TestWorkflow(unittest.TestCase):
         self.assertTrue((self.output / "active_job.json").exists())
         self.assertGreaterEqual(self.api.send_gotify_notification.call_count, 2)
         store.return_value.prune.assert_not_called()
+
+    @patch("app.engine.ArchiveStore")
+    def test_portainer_failure_blocks_full_success(self, store):
+        store.return_value.retry.return_value = []
+        self.engine.portainer_api_configured = True
+        self.api.download_portainer_backup.return_value = None
+        with patch.object(self.engine, "_pack", return_value=self.source):
+            self.assertFalse(self.engine.perform_backup())
+        self.assertEqual(self.state()["last_status"], "partial")
+        self.assertEqual(self.state()["scopes"]["portainer"]["last_status"], "failed")
+        self.engine._send_healthcheck.assert_called_with("failure")
+        store.return_value.prune.assert_not_called()
+
+    def test_compression_exception(self):
+        with patch.object(self.engine, "_pack", side_effect=OSError):
+            self.failure()
+        self.c.start.assert_called_once()
+
+    def test_missing_password(self):
+        with patch.dict(os.environ, BACKUP_PASSWORD=""):
+            self.failure()
+        self.c.stop.assert_not_called()

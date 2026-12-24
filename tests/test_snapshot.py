@@ -55,3 +55,21 @@ class TestSnapshot(unittest.TestCase):
             client.containers.get.assert_called_once_with("running")
             container.start.assert_called_once()
             self.assertIsNone(job.recover(client))
+
+    def test_killed_writer_leaves_recoverable_job(self):
+        result = subprocess.run([sys.executable, "-c", """
+from app.snapshot import Job
+import os, signal, sys
+with Job(sys.argv[1]) as job:
+    stage = job.begin('full')
+    (stage / 'file').write_bytes(b'data')
+    job.remember(['abc'])
+    os.kill(os.getpid(), signal.SIGKILL)
+""", str(self.root)])
+        self.assertEqual(result.returncode, -9)
+        client = Mock()
+        client.containers.get.return_value.status = "exited"
+        with Job(self.root) as job:
+            self.assertEqual(job.recover(client), "full")
+        client.containers.get.return_value.start.assert_called_once()
+        self.assertFalse(list(self.root.glob("temp_*")))
