@@ -249,3 +249,7 @@ Review the dashboard warning after deploying a new stack. Give each service with
 Configure separate `HEARTBEAT_URL` and `HEALTHCHECK_URL` monitors. The first tracks scheduler availability, including during uploads. The second tracks backup results. Check Docker health as well as restart counts. A stalled scheduler fails the healthcheck even when Streamlit responds.
 
 See [upgrade notes](UNRELEASED.md) for the TLS default and image changes.
+
+## Recovery roadmap
+
+The [recovery design](docs/RECOVERY.md) and [Restic proposal](RESTIC_DESIGN.md) describe planned features. Use the manual restore instructions above for current archives.
