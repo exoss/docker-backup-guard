@@ -391,6 +391,10 @@ def show_dashboard():
     with tab_dash:
         st.header(get_text(lang, "header_overview"))
         
+        warning = backup_engine.coverage_warning(lang)
+        if warning:
+            st.warning(warning)
+
         # Load State
         state_path = "/backups/backup_state.json"
         state = {}

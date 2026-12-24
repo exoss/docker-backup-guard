@@ -1,6 +1,8 @@
 # Dictionary containing translations for English, Turkish, and German
 TRANSLATIONS = {
     "en": {
+        "unprotected": "Persistent data outside the backup plan: {names}. Set backup.enable=true to include or false to exclude intentionally.",
+        "inventory_unavailable": "Cannot check backup coverage. Check the Docker connection.",
         "backup_busy": "A backup is already running.",
         "full": "Full backup",
         "job_success": "Success",
@@ -174,6 +176,8 @@ TRANSLATIONS = {
     },
     
     "tr": {
+        "unprotected": "Yedekleme planı dışında kalıcı verisi olan container’lar: {names}. Dahil etmek için backup.enable=true, bilerek dışarıda bırakmak için false kullanın.",
+        "inventory_unavailable": "Yedek kapsamı kontrol edilemedi. Docker bağlantısını kontrol edin.",
         "backup_busy": "Bir yedekleme zaten çalışıyor.",
         "full": "Tam yedek",
         "job_success": "Başarılı",
@@ -347,6 +351,8 @@ TRANSLATIONS = {
     },
 
     "de": {
+        "unprotected": "Persistente Daten außerhalb des Sicherungsplans: {names}. Mit backup.enable=true aufnehmen oder mit false bewusst ausschließen.",
+        "inventory_unavailable": "Sicherungsumfang nicht verfügbar. Docker-Verbindung prüfen.",
         "backup_busy": "Eine Sicherung läuft bereits.",
         "full": "Vollsicherung",
         "job_success": "Erfolgreich",

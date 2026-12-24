@@ -298,3 +298,26 @@ class TestWorkflow(unittest.TestCase):
         handler.session.post.side_effect = OSError
         with patch.object(api_handlers.requests.exceptions, "RequestException", OSError):
             self.assertFalse(handler.send_gotify_notification("test", "test"))
+
+    def test_inventory_includes_stopped_and_respects_opt_out(self):
+        del self.engine.get_container_volumes
+        def item(name, label=None, source="/srv/data", mount="bind"):
+            c = Mock(status="exited", labels={} if label is None else {"backup.enable": label})
+            c.name = name
+            c.attrs = {"Mounts": [{"Source": source, "Type": mount}]}
+            return c
+        self.engine.client.containers.list.return_value = [
+            item("git"), item("db", "true"), item("ignored", "false"),
+            item("temporary", mount="tmpfs"), item("system", source="/etc/timezone"),
+            item("assets", mount="volume"), item("typo", "TRUE")]
+        self.assertEqual(self.engine.unprotected_containers(), ["assets", "git", "typo"])
+        self.engine.client.containers.list.assert_called_once_with(all=True)
+
+    def test_full_success_reports_inventory(self):
+        with patch.object(self.engine, "unprotected_containers", return_value=["git-data"]):
+            self.engine._notify("full", "success")
+        self.assertIn("git-data", self.api.send_gotify_notification.call_args.args[1])
+
+    def test_docker_failure_is_not_empty_inventory(self):
+        self.engine.client.containers.list.side_effect = OSError
+        self.assertIsNone(self.engine.unprotected_containers())

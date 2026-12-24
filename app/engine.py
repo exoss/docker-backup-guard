@@ -261,6 +261,30 @@ class BackupEngine:
             return True
         return False
 
+    def unprotected_containers(self):
+        """Return names, or None when Docker cannot provide a full inventory."""
+        try:
+            names = []
+            for container in self.client.containers.list(all=True):
+                if container.labels.get("backup.enable") in ("true", "false"):
+                    continue
+                if self.portainer_api_configured and self._is_portainer(container):
+                    continue
+                if self.get_container_volumes(container):
+                    names.append(container.name)
+            return sorted(names)
+        except Exception:
+            self._log("Docker backup inventory unavailable", "WARNING")
+            return None
+
+    def coverage_warning(self, lang):
+        names = self.unprotected_containers()
+        if names is None:
+            return get_text(lang, "inventory_unavailable")
+        if names:
+            return get_text(lang, "unprotected").format(names=", ".join(names))
+        return ""
+
     def get_backup_candidates(self):
         """Finds containers to backup (backup.enable=true)"""
         if not self.client:
@@ -319,6 +343,10 @@ class BackupEngine:
 
     def _notify(self, kind, status, issues=()):
         msg = f"{kind}: {status} " + ", ".join(issues)
+        if kind == "full" and status == "success":
+            warning = self.coverage_warning(os.getenv("LANGUAGE", "en"))
+            if warning:
+                msg += "\n" + warning
         self._log(msg, "INFO" if status == "success" else "ERROR")
         try:
             delivered = APIHandler().send_gotify_notification(
