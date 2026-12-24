@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54)
 ![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=for-the-badge&logo=Streamlit&logoColor=white)
 ![Rclone](https://img.shields.io/badge/Rclone-333333?style=for-the-badge&logo=rclone&logoColor=white)
-![Version](https://img.shields.io/badge/version-v2.0.0-blue?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-v2.1.0-blue?style=for-the-badge)
 
 **Docker Backup Guard** is a robust, user-friendly backup automation tool for Docker containers. It combines a modern web interface with powerful background workers to ensure your data is safe, encrypted, and synced to the cloud.
 
@@ -182,7 +182,7 @@ If you don't have an `rclone.conf` yet:
 
 ## Release channels
 
-Use `ghcr.io/exoss/docker-backup-guard:2.0.0` to pin this release. Stable versions update `latest`. The `edge` tag follows the default branch. Pre-release tags are intended for isolated testing.
+Use `ghcr.io/exoss/docker-backup-guard:2.1.0` to pin this release. Stable versions update `latest`. The `edge` tag follows the default branch. Pre-release tags are intended for isolated testing.
 
 ---
 
@@ -290,3 +290,35 @@ restore_helper apply --result "$RESULT_ID" --confirm "$PLAN_CODE"
 Build the local image with `docker build -t docker-backup-guard:local .`. The result ID comes from the recovery directory name. The plan code is the preview's `confirm` field. The preview lists up to 50 metadata differences per target. **Every selected directory is replaced in full**, including files outside the sample. Ensure service healthchecks test real readiness. Without one only running status is checked. Confirm application behavior independently.
 
 The journal in `/backups/restore_active.json` blocks backups during interrupted recovery. After a power loss run `restore_helper resume` with the original configuration. If recovery fails, inspect the journal and retained directories before restarting anything. Completed jobs have a separate report under `/backups/restore_<run>.json`. Keep hidden sibling directories ending in `.old` or `.new` until the application has been independently verified. These contain plaintext. Remove them manually when safe.
+
+## Optional incremental snapshots
+
+Use a dedicated repository for each host. Keep `BACKUP_MODE=full` during setup. Set a unique `BACKUP_SOURCE_ID`, for example `home-pi`. Mount a **different**, randomly generated repository password as a read-only file and keep a second copy off the server. Set `RESTIC_PASSWORD_FILE=/run/secrets/restic`. Retain the application's 7z password for legacy jobs and Portainer.
+
+The default repository is `rclone:<remote>:<destination>/restic/<BACKUP_SOURCE_ID>`. Set `RESTIC_REPOSITORY` to an explicit rclone location or a mounted absolute directory to override it. Use persistent storage. The Docker image includes Restic and rclone. Run these commands inside the application container.
+
+```sh
+# Once per new repository, after checking the destination and saving the password
+python -m app.restic init
+python -m app.restic list
+```
+
+Set `BACKUP_MODE=restic` and restart the service. Start a backup and inspect the new snapshot. To recover after reinstalling, supply the original repository, source ID and password file. **Do not initialize an existing repository.**
+
+```sh
+python -m app.restic list
+python -m app.restic check --snapshot "$SNAPSHOT_ID"
+python -m app.restic restore --snapshot "$SNAPSHOT_ID"
+```
+
+Alternatively use **Recovery → Restic**. Restores use the full snapshot ID, `--verify` and the file manifest. The same directory recovery helper works with complete mapped snapshots. Switch back to `full` to resume 7z uploads. This leaves existing snapshots in place.
+
+Restic sends changed blocks from a local staging tree. Dashboard size represents processed bytes. A failed transfer requires a fresh capture. Each successful upload checks the restored map. Every seven days the scheduler checks the repository and restores a sample map when due. It avoids starting maintenance within three hours of a scheduled backup. A manual backup during a check can be rejected by the shared lock. Periodically test a full application recovery separately.
+
+On the first complete backup per scope and after seven days, a successful check permits expiry of verified snapshot IDs in that scope. `RETENTION_DAYS=0` disables deletion. Missing local history, unknown snapshots and partial captures cannot authorize deletion. Keep free space for prune operations. Set `RESTIC_TIMEOUT_SECONDS` to adjust the per-command timeout (default 10800). A timed-out job may leave a repository lock. Verify no job is running before manual maintenance.
+
+For a disposable offline trial of an image built from this checkout:
+
+```sh
+docker run --rm --network none --memory 900m -i --entrypoint python docker-backup-guard:local - < tools/restic_trial.py
+```

@@ -9,6 +9,7 @@ from uuid import uuid4
 import re
 from app.archives import ArchiveStore, save_json
 from app.recovery import write_map
+from app.restic import Restic
 from app.snapshot import Job, Snapshot, check_space, copy_path, plan_groups, roots
 import shutil
 import subprocess
@@ -402,7 +403,7 @@ class BackupEngine:
             job.remember(failed)
         return result
 
-    def _snapshot(self, job, stage, container_id, progress, lang):
+    def _snapshot(self, job, stage, container_id, progress, lang, *, incremental=False):
         if container_id:
             container = self.client.containers.get(container_id)
             candidates = [container] if container.labels.get("backup.enable") == "true" else []
@@ -451,6 +452,8 @@ class BackupEngine:
             raise RuntimeError("No data copied: " + ", ".join(result.issues()))
         write_map(stage, candidates, result.copied, result.issues(),
                   "single" if container_id else "full")
+        if incremental:
+            return stage, result.issues(), len(candidates)
         subprocess.run(["tar", "--format=posix", "--numeric-owner", "--acls", "--xattrs",
                         "-cf", "hostfs.tar", "hostfs", "restore_map.json", "files.jsonl"], cwd=stage, check=True, timeout=3600)
         shutil.rmtree(tree)
@@ -555,6 +558,12 @@ class BackupEngine:
             raise RuntimeError("Missing backup password")
         if kind == "full":
             self._send_healthcheck("start")
+        mode = os.getenv("BACKUP_MODE", "full")
+        if mode not in ("full", "restic"):
+            raise ValueError("Invalid backup mode")
+        backend = Restic(self) if mode == "restic" and kind != "portainer" else None
+        if backend:
+            backend.catalog()
         store = ArchiveStore(self.backup_root, self._get_rclone_target_path(),
                              self._run_rclone, self._log)
         failed = store.retry()
@@ -576,21 +585,28 @@ class BackupEngine:
                 else:
                     self._state("portainer", "success", portainer_size)
                     completed.append("portainer")
-            source, missing, count = self._snapshot(job, stage, container_id, progress, lang)
+            source, missing, count = self._snapshot(job, stage, container_id, progress, lang,
+                                                    incremental=bool(backend))
             issues.extend(missing)
-            if progress:
-                progress(get_text(lang, "progress_compressing"))
-            archive = self._pack(source, kind, bool(issues))
-            size = archive.stat().st_size
-            if not store.publish(archive, kind, bool(issues)):
-                raise RuntimeError("Upload or verification failed")
+            if backend:
+                if progress:
+                    progress(get_text(lang, "restore_snapshot_progress"))
+                summary = backend.backup(source, kind, bool(issues))
+                size = summary["total_bytes_processed"]
+            else:
+                if progress:
+                    progress(get_text(lang, "progress_compressing"))
+                archive = self._pack(source, kind, bool(issues))
+                size = archive.stat().st_size
+                if not store.publish(archive, kind, bool(issues)):
+                    raise RuntimeError("Upload or verification failed")
         status = "partial" if issues else "success"
         self._state(kind, status, size, count, issues)
         self._notify(kind, status, issues)
         if kind == "full":
             self._send_healthcheck("failure" if issues else "success")
         if not issues and not failed:
-            for scope in completed + [kind]:
+            for scope in completed + ([] if backend else [kind]):
                 try:
                     store.prune(scope)
                 except Exception:

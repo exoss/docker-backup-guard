@@ -1,6 +1,8 @@
 # Dictionary containing translations for English, Turkish, and German
 TRANSLATIONS = {
     "en": {
+        "restore_snapshot_progress": "Saving and verifying Restic snapshot…",
+        "restore_snapshots": "List Restic snapshots",
         "restore_blocked": "An interrupted live restore needs operator recovery. Use the helper with resume before taking another backup.",
         "restore_download": "Save restore.json",
         "restore_approval": "Review all mappings. Run the separate helper with dedicated parent mounts. It replaces entire directories and restarts affected services.",
@@ -200,6 +202,8 @@ TRANSLATIONS = {
     },
     
     "tr": {
+        "restore_snapshot_progress": "Restic anlık görüntüsü kaydediliyor ve doğrulanıyor…",
+        "restore_snapshots": "Restic anlık görüntülerini listele",
         "restore_blocked": "Kesintiye uğramış canlı kurtarma işlemi var. Yeni yedekten önce yardımcı işlemi resume ile çalıştırın.",
         "restore_download": "restore.json kaydet",
         "restore_approval": "Eşleştirmeleri inceleyin. Ayrı yardımcı işlemi yalnızca ilgili üst dizinleri bağlayarak çalıştırın. Seçilen dizinler tamamen değiştirilir ve etkilenen servisler yeniden başlatılır.",
@@ -399,6 +403,8 @@ TRANSLATIONS = {
     },
 
     "de": {
+        "restore_snapshot_progress": "Restic-Snapshot wird gespeichert und geprüft…",
+        "restore_snapshots": "Restic-Snapshots auflisten",
         "restore_blocked": "Unterbrochene Wiederherstellung. Vor der nächsten Sicherung das Hilfsprogramm mit resume starten.",
         "restore_download": "restore.json speichern",
         "restore_approval": "Zuordnungen prüfen. Separates Hilfsprogramm mit passenden übergeordneten Ordnern starten. Ganze Ordner werden ersetzt und betroffene Dienste neu gestartet.",

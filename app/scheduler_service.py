@@ -12,6 +12,8 @@ import warnings
 from dotenv import load_dotenv
 from app.config import get_env_bool
 from app.engine import BackupEngine
+from app.restic import Restic
+from app.snapshot import Job
 # Performance Optimization: Use a shared requests.Session() for connection pooling.
 # This prevents TCP handshake and TLS negotiation overhead on repeated heartbeat calls.
 _heartbeat_session = requests.Session()
@@ -49,6 +51,18 @@ def start_backup_job():
     _worker = Thread(target=run_backup_job, name="scheduled-backup", daemon=True)
     _worker.start()
     return _worker
+
+
+def check_restic():
+    try:
+        engine = BackupEngine()
+        with Job(engine.backup_root) as job:
+            if not job.path.exists():
+                Restic(engine).check_if_due()
+    except BlockingIOError:
+        pass
+    except Exception as exc:
+        logger.error("Restic maintenance unavailable (%s)", type(exc).__name__)
 
 
 def _prepare_heartbeat_url(url):
@@ -108,6 +122,8 @@ def scheduler_loop():
     current_heartbeat_interval = 0
     current_heartbeat_url = ""
     last_env_mtime = 0
+    next_check = 0
+    maintenance = None
     
     # Initial load delay
     time.sleep(2)
@@ -178,6 +194,14 @@ def scheduler_loop():
             # 5. Run Pending Jobs
             schedule.run_pending()
             
+            if os.getenv("BACKUP_MODE") == "restic" and time.monotonic() >= next_check:
+                now = time.localtime()
+                hour, minute = map(int, backup_time.split(":")[:2])
+                until = (hour * 60 + minute - now.tm_hour * 60 - now.tm_min) % 1440
+                if (not enabled or until > 180) and not (maintenance and maintenance.is_alive()):
+                    maintenance = Thread(target=check_restic, name="restic-maintenance", daemon=True)
+                    maintenance.start()
+                next_check = time.monotonic() + 3600
             MARKER.touch()
             # Sleep to prevent high CPU usage
             time.sleep(10)

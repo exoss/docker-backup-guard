@@ -321,3 +321,21 @@ class TestWorkflow(unittest.TestCase):
     def test_docker_failure_is_not_empty_inventory(self):
         self.engine.client.containers.list.side_effect = OSError
         self.assertIsNone(self.engine.unprotected_containers())
+
+    @patch.dict(os.environ, BACKUP_MODE="restic")
+    @patch("app.engine.Restic")
+    def test_restic_uses_tree_and_probes_before_stop(self, backend):
+        backend.return_value.backup.return_value = {"total_bytes_processed": 84}
+        with patch.object(self.engine, "_pack") as pack:
+            self.assertTrue(self.engine.perform_backup())
+            pack.assert_not_called()
+        backend.return_value.catalog.assert_called_once()
+        backend.return_value.backup.assert_called_once()
+        self.assertEqual(self.state()["last_size_bytes"], 84)
+
+    @patch.dict(os.environ, BACKUP_MODE="restic")
+    @patch("app.engine.Restic")
+    def test_missing_repository_does_not_stop_services(self, backend):
+        backend.return_value.catalog.side_effect = RuntimeError
+        self.failure()
+        self.c.stop.assert_not_called()

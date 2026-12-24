@@ -20,6 +20,19 @@ RUN set -eu; \
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+
+# Verify the release asset before decompressing the Restic binary.
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      amd64) sha=0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7 ;; \
+      arm64) sha=1188daded239bccb5952a01d2ad33e77a0d3dc34f9d9fc1e7fdda618d44938ef ;; \
+      *) exit 1 ;; \
+    esac; \
+    curl -fsSL --retry 3 "https://github.com/restic/restic/releases/download/v0.20.0/restic_0.20.0_linux_${TARGETARCH}.bz2" -o /tmp/restic.bz2; \
+    echo "$sha  /tmp/restic.bz2" | sha256sum -c -; \
+    python -c "import bz2, shutil, sys; shutil.copyfileobj(bz2.open('/tmp/restic.bz2'), sys.stdout.buffer)" > /usr/local/bin/restic; \
+    chmod 755 /usr/local/bin/restic; rm /tmp/restic.bz2; restic version
+
 ENV PYTHONPATH=/app
 COPY app/ app/
 COPY main.py entrypoint.sh ./

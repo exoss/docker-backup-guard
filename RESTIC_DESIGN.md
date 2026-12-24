@@ -1,6 +1,6 @@
 # Restic ile artımlı yedekleme önerisi
 
-**Karar bekliyor.** İlk hedef mevcut 7z yedeklerini geri açabilmek. Restic sonradan aynı kurtarma ekranına bağlanacak. Bu belgede önerilen ayarlar henüz uygulamada yok.
+**Durum** · v2.1.0 için uygulandı. Güncel kurulum ve saklama davranışı için [README](README.md#optional-incremental-snapshots) esas alınır.
 
 ## Kararlar
 

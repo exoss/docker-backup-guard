@@ -8,6 +8,7 @@ import streamlit as st
 
 from app.languages import get_text
 from app.recovery import Recovery
+from app.restic import Restic
 from app.security import decrypt_value
 
 
@@ -30,6 +31,26 @@ def show_recovery(engine, lang):
             st.success(str(future.result()))
         except Exception as exc:
             st.error(label("failed") + " (" + type(exc).__name__ + ")")
+    if os.getenv("RESTIC_PASSWORD_FILE"):
+        with st.expander("Restic"):
+            if st.button(label("snapshots")):
+                st.session_state.pop("restic_items", None)
+                try:
+                    st.session_state.restic_items = Restic(engine).catalog()
+                except Exception:
+                    st.error(label("failed"))
+            items = st.session_state.get("restic_items")
+            if items:
+                snapshot = st.selectbox("Restic", list(items), format_func=lambda key:
+                    f"{items[key]['time']} · {key[:12]} · {', '.join(items[key]['tags'])}")
+                if st.button(label("prepare"), key="restic_restore"):
+                    executor = ThreadPoolExecutor(max_workers=1)
+                    st.session_state.restore_future = executor.submit(
+                        Restic(engine).restore, reader, snapshot)
+                    executor.shutdown(wait=False)
+                    st.rerun()
+            elif items == {}:
+                st.info(label("empty"))
     cloud = st.checkbox(label("cloud"))
     key = "archives_" + str(cloud)
     if st.button(label("scan")):

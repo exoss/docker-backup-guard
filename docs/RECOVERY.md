@@ -1,6 +1,6 @@
 # Docker Backup Guard kurtarma tasarımı
 
-**Durum** · Uygulama öncesi öneri. Başlangıç noktası v1.3.0. İlk teslimat, mevcut bir yedeği yeni ve boş bir dizine doğrulanmış biçimde geri yüklemektir. Canlı servislerin verisi bu aşamada değişmez.
+**Durum** · v1.5.0 ile çevrimdışı kurtarma, v2.0.0 ile canlı yardımcı ve v2.1.0 ile Restic desteği eklendi. Bu belge hedef tasarımdır. Uygulanan komutlar ve sınırlar için [README](../README.md#recovery) esas alınır.
 
 ## Bir sunucu kaybolduğunda
 
