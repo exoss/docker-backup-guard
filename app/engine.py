@@ -388,11 +388,15 @@ class BackupEngine:
         for container in candidates:
             try:
                 container.reload()
-                sources = self.get_container_volumes(container)
-                for source in sources:
-                    if os.path.islink(source):
+                sources = []
+                for source in self.get_container_volumes(container):
+                    # Check before collapsing descendants. cp -a preserves links
+                    # and would omit a mounted target beyond a linked ancestor.
+                    if os.path.realpath(source) != os.path.normpath(source):
                         result.errors.append(f"Symlink mount: {source}")
-                paths[container.id] = roots(p for p in sources if not os.path.islink(p))
+                    else:
+                        sources.append(source)
+                paths[container.id] = roots(sources)
                 if not paths[container.id]:
                     result.errors.append(f"No volumes: {container.name}")
             except Exception:

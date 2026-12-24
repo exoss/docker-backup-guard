@@ -266,3 +266,35 @@ class TestWorkflow(unittest.TestCase):
         logs = str(self.engine._log.call_args_list)
         self.assertIn("retry", logs)
         self.assertNotIn("example.invalid", logs)
+
+    @patch("app.engine.ArchiveStore")
+    def test_intermediate_symlink_prevents_false_success(self, store):
+        store.return_value.retry.return_value = []
+        outside = self.root / "outside"
+        (outside / "data").mkdir(parents=True)
+        (self.source / "alias").symlink_to(outside)
+        self.engine.get_container_volumes.return_value.append(str(self.source / "alias/data"))
+        with patch.object(self.engine, "_pack", return_value=self.source):
+            self.assertFalse(self.engine.perform_backup())
+        self.assertEqual(self.state()["last_status"], "partial")
+        store.return_value.prune.assert_not_called()
+        self.assertIn("alias/data", self.state()["issues"][0])
+
+    def test_scheduler_recovers_before_first_sleep(self):
+        from app import scheduler_service
+        with patch.object(scheduler_service, "BackupEngine") as factory, patch(
+                "time.sleep", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                scheduler_service.scheduler_loop()
+            factory.return_value.recover_interrupted.assert_called_once()
+
+    def test_gotify_delivery_error_returns_false(self):
+        from app import api_handlers
+        handler = api_handlers.APIHandler.__new__(api_handlers.APIHandler)
+        handler.gotify_url = "https://example.invalid"
+        handler.gotify_token = secrets.token_hex()
+        handler.verify_ssl = True
+        handler.session = Mock()
+        handler.session.post.side_effect = OSError
+        with patch.object(api_handlers.requests.exceptions, "RequestException", OSError):
+            self.assertFalse(handler.send_gotify_notification("test", "test"))
