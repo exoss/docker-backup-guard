@@ -72,3 +72,51 @@ class SourceSelection(unittest.TestCase):
             mount["Name"] = "other"
             with self.assertRaises(ValueError):
                 guard_sources.discover([], [])
+
+    def test_bad_path_does_not_block_independent_mounts(self):
+        mounts = [{"Type": "bind", "Source": str(p)}
+                  for p in (self.data, self.root / "missing")]
+        errors = []
+        with patch.object(guard_sources, "docker", return_value="abc"), \
+                patch.object(guard_sources, "inspect", return_value=[["app", mounts]]):
+            selected = guard_sources.discover([], [], errors)
+        self.assertEqual([m["source"] for m in selected], [str(self.data)])
+        self.assertEqual(len(errors), 1)
+
+    def test_prepare_and_interrupted_refresh(self):
+        import json
+        from argparse import Namespace
+
+        base = self.root / "docker-compose.yml"
+        base.touch()
+        target = self.root / "docker-compose.override.yml"
+        pending = self.root / ".guard-sources.pending"
+        config = {"volumes": [{"type": "bind", "target": "/backups", "source": str(self.data)}]}
+        args = Namespace(file=base, project="test", allow_root=[], apply=True, prepare=True)
+
+        def docker(*cmd):
+            if "--format" in cmd:
+                return json.dumps({"services": {guard_sources.SERVICE: config}})
+            return ""
+
+        with patch.object(guard_sources, "docker", side_effect=docker), \
+                patch.object(guard_sources, "activate") as activate:
+            target.write_text("manual")
+            with self.assertRaisesRegex(ValueError, "unmanaged"):
+                guard_sources.reconcile(args)
+            self.assertEqual(target.read_text(), "manual")
+            target.unlink()
+            guard_sources.reconcile(args)
+            prepared = target.read_text()
+            args.prepare = False
+            guard_sources.reconcile(args)
+            activate.assert_not_called()
+            pending.write_text(json.dumps("stale"))
+            activate.side_effect = OSError("interruption")
+            with self.assertRaises(OSError):
+                guard_sources.reconcile(args)
+            self.assertTrue(pending.exists())
+            activate.side_effect = None
+            guard_sources.reconcile(args)
+            self.assertEqual(target.read_text(), prepared)
+            self.assertFalse(pending.exists())

@@ -180,7 +180,11 @@ def refresh(args, errors):
         if pending.exists():
             if args.prepare:
                 raise ValueError("Resolve the interrupted source refresh before preparing")
-            rollback(compose, target, pending)
+            # A failed rollback may reference a source that no longer exists.
+            # Retry the freshly discovered set and keep the marker until healthy.
+            write_atomic(target, content, compose)
+            activate(compose, target)
+            pending.unlink()
             return
         previous = target.read_text() if target.exists() else None
         if matches or args.prepare:

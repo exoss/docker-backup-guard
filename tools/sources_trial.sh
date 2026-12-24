@@ -61,7 +61,15 @@ after=$(compose ps -q)
 test "$(docker inspect -f '{{.State.Health.Status}}' "$after")" = healthy
 test "$(docker exec "$after" cat "/hostfs$work/data/one/marker")" = ok
 mv "$work/saved.yml" "$work/docker-compose.yml"
+# Simulate a crash during rollback followed by removal of an old bind source.
+compose stop -t 1
+python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))' < "$work/docker-compose.override.yml" > "$work/.guard-sources.pending"
+rm "$second/other disk"
+# Exercise the real Guard health check while the source lock is held.
+sed -i '/^    command:/d; /^    healthcheck:/d' "$work/docker-compose.yml"
 sync_sources
+test ! -e "$work/.guard-sources.pending"
+test "$(docker inspect -f '{{.State.Health.Status}}' "$(compose ps -q)")" = healthy
 test "$after" != "$(compose ps -q)"
 docker exec "$(compose ps -q)" test ! -e "/hostfs$second/other disk"
 sync_sources
