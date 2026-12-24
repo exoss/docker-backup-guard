@@ -22,6 +22,7 @@ class TestArchiveStore(unittest.TestCase):
 
     def command(self, args, **kwargs):
         if args[0] == "hashsum":
+            self.assertEqual(args[1], "sha256")
             return Mock(returncode=0, stdout=hashlib.sha256(b"abc").hexdigest())
         return Mock(returncode=0, stdout=json.dumps(self.info))
 
@@ -56,3 +57,28 @@ class TestArchiveStore(unittest.TestCase):
 
     def deletions(self):
         return [c.args[0][1] for c in self.runner.call_args_list if c.args[0][0] == "deletefile"]
+
+    def test_hashless_backend_must_verify_content(self):
+        self.info["Hashes"].clear()
+        self.runner.side_effect = lambda args, **kw: Mock(
+            returncode=0, stdout="wrong" if args[0] == "hashsum" else json.dumps(self.info))
+        self.assertFalse(self.store.publish(self.file, "full", False))
+        self.assertTrue(self.file.exists())
+
+    def test_bad_index_blocks_deletion(self):
+        self.store.path.write_text("{")
+        with self.assertRaises(ValueError):
+            ArchiveStore(self.root, "remote:folder", self.runner, Mock())
+        self.runner.assert_not_called()
+
+    @patch.dict(os.environ, RETENTION_DAYS="1", MIN_KEEP_BACKUPS="1")
+    def test_missing_protected_copy_blocks_pruning(self):
+        with patch("time.time", return_value=1):
+            self.store.publish(self.file, "full", False)
+        self.file = self.root / "Backup_2.7z"
+        self.file.write_bytes(b"abc")
+        self.store.publish(self.file, "full", False)
+        self.info["Size"] = 0
+        with self.assertRaises(RuntimeError):
+            self.store.prune("full")
+        self.assertFalse(self.deletions())

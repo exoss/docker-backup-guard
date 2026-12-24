@@ -145,7 +145,7 @@ The application manages these automatically via the UI, but you can manually edi
 | `HEARTBEAT_INTERVAL` | Minutes between heartbeat pings (0 = disabled) | `0` |
 | `SCHEDULE_ENABLE` | `true` / `false` to enable daily backups | `false` |
 | `SCHEDULE_TIME` | Time of day to run backup (24h format) | `03:00` |
-| `RETENTION_DAYS` | Number of days to keep local and cloud backups | `7` |
+| `RETENTION_DAYS` | Days before verified remote backups expire (0 disables expiry) | `7` |
 | `TZ` | Timezone for scheduler | `Europe/Berlin` |
 | `LANGUAGE` | UI language: `en`, `tr`, or `de` | `en` |
 | `WEB_UI_USERNAME` | Web dashboard login username | `admin` |
@@ -213,3 +213,35 @@ If you don't have an `rclone.conf` yet:
 ---
 
 **License:** MIT
+
+## Verified backups and recovery
+
+Set the following options in the environment or config file. Restart the service after changes.
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `RCLONE_TIMEOUT_SECONDS` | 10800 | Timeout per transfer or remote verification |
+| `COPY_TIMEOUT_SECONDS` | 300 | Timeout per source path |
+| `MIN_KEEP_BACKUPS` | 2 | Minimum verified copies per scope, at least one |
+| `MIN_FREE_MB` | 512 | Free space reserve in MiB beyond the estimated three copies of source data |
+
+Persist `/backups` across restarts. It contains `secret.key`, the job journal, the upload index and pending archives. Keep the backup password and a protected key copy off the server. Losing the key prevents reading encrypted settings. Restore the original key before retrying.
+
+A full run groups overlapping mounts, stops active members, copies data and restarts services before compression. New filesystem archives contain `hostfs.tar` inside encrypted 7z. The engine tests the archive and compares remote size and hashes. Without a common hash, verification downloads the object again. Budget for extra bandwidth and temporary disk use.
+
+Failed uploads stay local for retry on the next run. Monitor free space and investigate persistent failures. Only verified uploads release their local copy. Expiry applies to indexed, complete remote backups separately for full runs, individual container IDs and Portainer. Partial and legacy archives require manual review. A partial backup never triggers expiry. Only full runs update the full backup monitor.
+
+### Restore to an empty directory
+
+Use a trusted archive and enter the password when prompted. Inspect paths before restoring any live service.
+
+```sh
+7z t /path/to/Backup_example.7z
+7z x /path/to/Backup_example.7z
+tar -tf hostfs.tar
+tar --numeric-owner --acls --xattrs -xpf hostfs.tar
+```
+
+Use appropriate privileges to restore ownership. Older 7z files may already contain the `hostfs/` tree. Check nested mounts for duplicate directories such as `data/data` or `logs/logs` before copying. Portainer archives retain their separate API export format.
+
+Startup recovery retries recorded container starts and cleans abandoned staging. Reserve `temp_YYYYMMDD_HHMMSS` and `temp_portainer_YYYYMMDD_HHMMSS` in the backup directory for legacy staging only.

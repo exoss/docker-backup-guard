@@ -65,7 +65,7 @@ class ArchiveStore:
         if common:
             return all(hashes[key] == item["hashes"][key] for key in common)
         # Stream through rclone without keeping another local archive.
-        result = self.run(["hashsum", "SHA-256", "--download", remote], timeout=self.timeout)
+        result = self.run(["hashsum", "sha256", "--download", remote], timeout=self.timeout)
         return bool(result and not result.returncode and
                     result.stdout.split()[:1] == [item["hashes"]["sha256"]])
 
