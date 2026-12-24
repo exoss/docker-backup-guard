@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run from the repository root with locally built images. Uses disposable data only.
 set -euo pipefail
-new=${GUARD_TEST_IMAGE:-dbg:trial-210}
+new=${GUARD_TEST_IMAGE:-dbg:trial-211}
 export GUARD_IMAGE="$new"
 old=${GUARD_PREVIOUS_IMAGE:-ghcr.io/exoss/docker-backup-guard:1.3.0}
 docker image inspect "$new" "$old" >/dev/null
@@ -199,7 +199,7 @@ assert status["status"] == "applied"
 assert (Path("/targets" + source) / "document").read_text().strip() == "v1.3.0 document"
 fixture.reload()
 assert fixture.status == "running"
-print("Live restore of 2.1.0 fixture OK")
+print("Live restore of 2.1.1 fixture OK")
 LIVE
 docker run --network none --rm "${current[@]}" "$new" sh -c 'echo "# refreshed" >> /app/.env/rclone.conf'
 migration rollback

@@ -1,10 +1,22 @@
-# Upgrade Docker Backup Guard from 1.3.0 to 2.1.0
+# Upgrade Docker Backup Guard from 1.3.0 to 2.1.1
 
-[Turkish guide](UPGRADE.md) · [README](../README.md) · [Release notes](../v2.1.0_RELEASE_NOTES.md)
+[Turkish guide](UPGRADE.md) · [README](../README.md) · [Release notes](../v2.1.1_RELEASE_NOTES.md)
 
 You can upgrade directly. Schedule a maintenance window and let all backup and recovery jobs finish. **Never run two versions against the same backup directory.** Keep your last verified full backup until you have restored data from both versions.
 
 The commands below assume Linux, Docker Compose, the stock v1.3.0 project directory and a separate checkout of the new release. Run each step in order and stop on any error.
+
+## Portainer and automatic preparation
+
+Use the v2.1.1 checkout from step 1 for the new helpers. Export the Portainer Stack and variables first. Check the [project name and host paths](AUTOMATIC_SOURCES.md). Run the updated pinning script with your original Compose project. It checks the image version label. If `latest` already moved, save the current deployment separately and recover the original image by verified digest or from an independent archive. Never label the new image as a rollback copy.
+
+After steps 1 and 2, the following command replaces the two offline commands in step 3 for installations with an existing key. Set the actual project name. Pass any custom `GUARD_OLD_ENV` and `GUARD_OLD_RCLONE` values explicitly through `sudo env`.
+
+```sh
+sudo env COMPOSE_PROJECT_NAME=docker-backup-guard bash ../guard-2.1.1/tools/prepare_upgrade.sh
+```
+
+The helper checks and applies migration offline, generates read-only mounts, then tests Portainer API access, Gotify TLS and remote listing from a separate container. It leaves Guard stopped. A failed probe leaves migrated settings in place. Correct the endpoint, certificate or DNS mapping and retry. A reverse proxy may require an explicit `extra_hosts` mapping to resolve its certificate hostname locally. Finish login setup and [install the timer](AUTOMATIC_SOURCES.md#install) instead of entering sources manually. Disable the timer before rollback.
 
 ## 1. Preserve the running installation
 
@@ -12,8 +24,8 @@ From the old project directory, download the new files into an unused sibling di
 
 ```sh
 umask 077
-git clone --branch v2.1.0 --depth 1 https://github.com/exoss/docker-backup-guard.git ../guard-2.1.0
-bash ../guard-2.1.0/tools/preserve_legacy.sh
+git clone --branch v2.1.1 --depth 1 https://github.com/exoss/docker-backup-guard.git ../guard-2.1.1
+bash ../guard-2.1.1/tools/preserve_legacy.sh
 cp -n docker-compose.yml compose.v130.yml
 docker image save -o guard-v130-images.tar $(docker compose -f compose.v130.yml -f compose.v130-pinned.yml config --images)
 ```
@@ -34,13 +46,13 @@ Stay in the old project directory so that `./backups` still points to your origi
 
 ```sh
 mkdir -p deploy config/guard keys migration logs
-cp ../guard-2.1.0/deploy/docker-proxy.cfg deploy/
-cp ../guard-2.1.0/docker-compose.yml ../guard-2.1.0/compose.migrate.yml .
+cp ../guard-2.1.1/deploy/docker-proxy.cfg deploy/
+cp ../guard-2.1.1/docker-compose.yml ../guard-2.1.1/compose.migrate.yml .
 unset GUARD_IMAGE COMPOSE_FILE
 docker compose --env-file /dev/null pull
 ```
 
-Keep the new configuration and key directories empty for the first migration. Both services use the same pinned 2.1.0 image. The commands use `--env-file /dev/null` to prevent Compose from interpreting the old application settings.
+Keep the new configuration and key directories empty for the first migration. Both services use the same pinned 2.1.1 image. The commands use `--env-file /dev/null` to prevent Compose from interpreting the old application settings.
 
 | Original host path | New host path |
 | --- | --- |
@@ -75,7 +87,7 @@ docker compose --env-file /dev/null run --rm --no-deps docker-backup-guard pytho
 
 The old schedule can run as soon as the application starts. Check the timezone, retention period and rclone destination. Finish pending transfers before changing destinations. TLS verification defaults to enabled. Test certificates and use separate endpoints for scheduler heartbeats and backup results.
 
-Add every selected source to the application service's `volumes` list in `docker-compose.yml`. This example fails if the host directory is missing.
+For manual installations, add every selected source to the application service's `volumes` list in `docker-compose.yml`. This example fails if the host directory is missing.
 
 ```yaml
 - type: bind
@@ -110,13 +122,13 @@ docker compose --env-file /dev/null down
 docker compose --env-file /dev/null -f compose.migrate.yml run --rm --no-deps migrate rollback
 ```
 
-Rollback blocks 2.1.0 startup. It cannot reverse cloud changes, expired backups or application data changes. If the pinned images are missing, run `docker image load -i guard-v130-images.tar`. Restore any original overrides and verify the image IDs against your records.
+Rollback blocks 2.1.1 startup. It cannot reverse cloud changes, expired backups or application data changes. If the pinned images are missing, run `docker image load -i guard-v130-images.tar`. Restore any original overrides and verify the image IDs against your records.
 
 ```sh
 docker compose -f compose.v130.yml -f compose.v130-pinned.yml up -d --no-build --pull never
 docker compose -f compose.v130.yml -f compose.v130-pinned.yml images
 ```
 
-To return to 2.1.0, stop the old stack with `docker compose -f compose.v130.yml -f compose.v130-pinned.yml down`. Repeat steps 3–5. The helper retains newer settings and refreshed rclone credentials when the original files are unchanged.
+To return to 2.1.1, stop the old stack with `docker compose -f compose.v130.yml -f compose.v130-pinned.yml down`. Repeat steps 3–5. The helper retains newer settings and refreshed rclone credentials when the original files are unchanged.
 
 If both copies changed, keep both private and reconcile them before resuming. Do not overwrite a changed key. When you have verified that the new configuration is current and the original key is unchanged, you can select the saved files under `migration/v1.3.0/original/` using `GUARD_OLD_ENV` and `GUARD_OLD_RCLONE` for the original inputs.
