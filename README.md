@@ -6,42 +6,28 @@
 ![Rclone](https://img.shields.io/badge/Rclone-333333?style=for-the-badge&logo=rclone&logoColor=white)
 ![Version](https://img.shields.io/badge/version-v2.1.0-blue?style=for-the-badge)
 
-**Docker Backup Guard** is a robust, user-friendly backup automation tool for Docker containers. It combines a modern web interface with powerful background workers to ensure your data is safe, encrypted, and synced to the cloud.
+Docker Backup Guard backs up Docker volumes, bind mounts and Portainer configuration on Raspberry Pi and Linux servers. It runs on **ARM64 and AMD64**. Use encrypted 7z archives by default or enable incremental Restic snapshots.
 
-Designed for **Raspberry Pi** and Linux servers, it supports both **Volume/Bind Mount backups** and **Portainer Configuration backups**.
+> **Upgrading from 1.3.0?** You can go directly to 2.1.0. Preserve the running images and configuration before replacing Compose files. Read the [English migration guide](docs/UPGRADE.en.md) or [Türkçe geçiş kılavuzu](docs/UPGRADE.md).
 
-## 🚀 Key Features
+[Install](#new-installations) · [Upgrade](#upgrading-from-an-earlier-release) · [Recovery](#recovery) · [Live restore](#live-directory-recovery) · [Restic](#optional-incremental-snapshots) · [Release notes](v2.1.0_RELEASE_NOTES.md)
 
-### 📦 Backup & Restore
-*   **Smart Volume Detection:** Automatically finds volumes and bind mounts for containers labeled with `backup.enable=true`.
-*   **Portainer API Integration:** Specifically designed to backup Portainer configurations via its API, avoiding database corruption risks.
-*   **Grouped snapshots:** Stops active containers sharing a stack or overlapping mounts and restarts them before compression.
-*   **AES-256 Encryption:** All backups are compressed and encrypted using standard libraries.
-*   **Cloud Sync:** Built-in **Rclone** support to sync backups to Google Drive, S3, Dropbox, and 40+ other providers.
+## What it does
 
-### 🖥️ Modern Web UI
-*   **Dashboard:** View system status, last backup stats, and protected container list.
-*   **Settings Editor:** Configure schedules, retention policies, and cloud settings directly from the browser.
-*   **Rclone Config Editor:** Replace the rclone configuration without displaying the stored file.
-*   **Action Center:** Manually trigger backups for specific containers or run a full system backup.
-*   **Logs & Monitoring:** Read recent system logs.
-*   **Multilingual:** Fully localized in **English**, **Türkçe**, and **Deutsch**.
+- Select containers with `backup.enable=true` and grant read-only access to their data. The scheduler groups overlapping mounts and restarts active services before compression.
+- Verify uploads through rclone, retry failed transfers and keep previous verified backups when a run is incomplete.
+- Restore an archive into a private workspace, export individual files or preview a full directory replacement from an eligible mapped backup.
+- Manage schedules, rclone, Gotify and monitoring in English, Turkish or German. The dashboard and scheduler run separately.
 
-### 🤖 Automation & Security
-*   **Scheduled Backups:** Built-in scheduler runs daily backups at your specified time.
-*   **Notifications:** Integrated **Gotify** support for success/failure alerts.
-*   **Healthchecks:** Supports **Uptime Kuma** / Healthcheck.io pings to monitor backup job heartbeat.
-*   **Secure:** Encrypted `.env` storage for sensitive tokens. Password-protected Web UI.
-
----
-
-## 🛠️ Installation
+## Installation
 
 ### New installations
 
-Run these commands from the checked-out release. Keep the supplied Compose file and `deploy/docker-proxy.cfg` together.
+On a Linux host with Docker Compose and Git, start in a directory that does not contain an existing installation.
 
 ```sh
+git clone --branch v2.1.0 --depth 1 https://github.com/exoss/docker-backup-guard.git
+cd docker-backup-guard
 umask 077
 mkdir -p config/guard keys backups logs
 docker compose pull
@@ -56,23 +42,54 @@ docker compose run --rm --no-deps docker-backup-guard python -m app.access
 
 ### Upgrading from an earlier release
 
-For v1.3.0, follow the [upgrade and rollback guide](docs/UPGRADE.md) before starting the new Compose project. The new image can temporarily read the original mounts with dashboard editing disabled. Switching to the new Compose file requires an offline migration. Keep the original Compose file, image, settings, archive password and key.
-
-Pin both old images with `tools/preserve_legacy.sh` as described in the guide, then stop the stack after all jobs finish. From the project root with the original data directories, run the following for the stock v1.3.0 mounts.
+**1. Preserve the old installation.** Wait for active jobs to finish. Keep the original archive password, key, settings, rclone file and a verified backup off the host. Run the following in the old project directory while both old containers still exist. Use unused filenames and stop on any error. For custom Compose files or paths, follow the [full English guide](docs/UPGRADE.en.md) or [Turkish guide](docs/UPGRADE.md).
 
 ```sh
 umask 077
-mkdir -p config/guard keys migration
+git clone --branch v2.1.0 --depth 1 https://github.com/exoss/docker-backup-guard.git ../guard-2.1.0
+bash ../guard-2.1.0/tools/preserve_legacy.sh
+cp -n docker-compose.yml compose.v130.yml
+docker image save -o guard-v130-images.tar $(docker compose -f compose.v130.yml -f compose.v130-pinned.yml config --images)
+```
+
+**2. Migrate offline.** Save both Compose copies and the image archive privately. Leave `./backups` in place. These commands assume stock 1.3.0 mounts and empty destination directories.
+
+```sh
+docker compose down
+mkdir -p deploy config/guard keys migration logs
+cp ../guard-2.1.0/deploy/docker-proxy.cfg deploy/
+cp ../guard-2.1.0/docker-compose.yml ../guard-2.1.0/compose.migrate.yml .
+unset GUARD_IMAGE
 docker compose --env-file /dev/null pull
 docker compose --env-file /dev/null -f compose.migrate.yml run --rm --no-deps migrate check
 docker compose --env-file /dev/null -f compose.migrate.yml run --rm --no-deps migrate apply
 ```
 
-Add explicit read-only source mounts as described above before starting the scheduler. For a missing or weak dashboard login, run `docker compose --env-file /dev/null run --rm --no-deps docker-backup-guard python -m app.settings`. Verify a backup and sample recovery before retiring the old setup. Keep the snapshot private. Rollback switches configuration only and cannot undo backup retention or cloud changes.
+The helper copies settings and rclone configuration into `config/guard/` and the encryption key into `keys/`. Protect `migration/v1.3.0/` as it contains secrets. If prompted, reset the dashboard login with `docker compose --env-file /dev/null run --rm --no-deps docker-backup-guard python -m app.settings`.
+
+**3. Verify before relying on the new installation.** Add every read-only source mount to the new Compose file and check the timezone, remote and retention policy **before** starting. The saved schedule may be active immediately.
+
+```sh
+docker compose --env-file /dev/null config -q
+docker compose --env-file /dev/null up -d
+docker compose --env-file /dev/null ps
+```
+
+Open [the dashboard](http://127.0.0.1:8501) on the host. Restore a sample from an old archive, run a new backup and compare a restored file with its source. Old archives support offline recovery only.
+
+**4. Roll back if necessary.** Wait for jobs to finish. With the original files and pinned images still present, run the following. Rollback cannot undo remote deletions or changes to application data.
+
+```sh
+docker compose --env-file /dev/null down
+docker compose --env-file /dev/null -f compose.migrate.yml run --rm --no-deps migrate rollback
+docker compose -f compose.v130.yml -f compose.v130-pinned.yml up -d --no-build --pull never
+```
+
+See the [rollback and retry instructions](docs/UPGRADE.en.md#6-roll-back-if-needed) if the images are missing or settings changed.
 
 ### Dependency maintenance
 
-The Docker build installs the Python 3.12 lock with hashes. Update `requirements.in`, run `uv pip compile --python-version 3.12 --generate-hashes --no-header --only-binary=:all: -o requirements.txt requirements.in`, and test both architectures before publishing. Pillow 13.0.0 is still covered by [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9). Review the advisory before promoting this candidate.
+The Docker build installs the Python 3.12 lock with hashes. Update `requirements.in`, run `uv pip compile --python-version 3.12 --generate-hashes --no-header --only-binary=:all: -o requirements.txt requirements.in`, and test both architectures before publishing. Pillow 13.0.0 is still covered by [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9). Track the advisory for a patched release.
 
 ---
 
@@ -80,7 +97,7 @@ The Docker build installs the Python 3.12 lock with hashes. Update `requirements
 ## ⚙️ Configuration
 
 ### Label Your Containers
-To tell Docker Backup Guard which containers to backup, simply add the label `backup.enable=true` to them in your `docker-compose.yml` or via Portainer.
+Add the label to each service you want to back up in its own Compose file or in Portainer. Grant the backup container access to the matching sources separately.
 
 ```yaml
 services:
@@ -91,7 +108,7 @@ services:
 ```
 
 ### Environment Variables
-The application manages these automatically via the UI, but you can manually edit `config/guard/config.env`:
+The dashboard manages common settings. Stop the service before manually editing `config/guard/config.env`.
 
 | Variable | Description | Default |
 | :--- | :--- | :--- |
@@ -100,7 +117,7 @@ The application manages these automatically via the UI, but you can manually edi
 | `PORTAINER_TOKEN` | Portainer API access token | — |
 | `GOTIFY_URL` | Gotify server URL for push notifications | — |
 | `GOTIFY_TOKEN` | Gotify app token | — |
-| `HEALTHCHECK_URL` | Healthcheck.io or Uptime Kuma push URL | — |
+| `HEALTHCHECK_URL` | Healthchecks.io or Uptime Kuma push URL | — |
 | `VERIFY_SSL` | `true` / `false` for strict TLS certificate verification on outbound monitoring/API requests | `true` |
 | `HEARTBEAT_URL` | Uptime Kuma push URL for periodic "system alive" pings | — |
 | `HEARTBEAT_INTERVAL` | Minutes between heartbeat pings (0 = disabled) | `0` |
@@ -139,9 +156,9 @@ If you don't have an `rclone.conf` yet:
 
 ## Release channels
 
-Compose uses `ghcr.io/exoss/docker-backup-guard:2.1.0` for both migration and the application. This version must be published before pulling. The release workflow leaves `latest` unchanged. The `edge` tag follows the default branch.
+Compose uses `ghcr.io/exoss/docker-backup-guard:2.1.0` for both migration and the application. Docker Hub also hosts `exoss/docker-backup-guard:2.1.0`. Use a versioned tag for repeatable deployments. Maintainers promote verified releases to `latest` separately. The `edge` tag follows the default branch.
 
-For a local build before publication, replace the pull step with these commands in the same shell.
+For a local build, replace the pull step with these commands in the same shell.
 
 ```sh
 export GUARD_IMAGE=docker-backup-guard:local
@@ -155,7 +172,11 @@ docker compose --env-file /dev/null pull socket-proxy
 ```
 .
 ├── app/
-│   ├── engine.py              # Core backup/restore logic
+│   ├── engine.py              # Backup orchestration
+│   ├── migrate.py             # Offline configuration migration
+│   ├── recovery.py            # Offline recovery and verification
+│   ├── live.py                # Live directory replacement helper
+│   ├── restic.py              # Incremental snapshots
 │   ├── api_handlers.py        # Portainer & Gotify API client
 │   ├── scheduler_service.py   # Background scheduler + heartbeat
 │   ├── ui.py                  # Streamlit web dashboard
@@ -166,14 +187,14 @@ docker compose --env-file /dev/null pull socket-proxy
 ├── main.py                    # Streamlit entry point
 ├── Dockerfile
 ├── docker-compose.yml
+├── compose.migrate.yml        # Offline upgrade service
+├── docs/                      # English and Turkish upgrade guides
 ├── entrypoint.sh              # Launches scheduler + web UI
 ├── requirements.txt
 └── .env.example               # Environment config template
 ```
 
 ---
-
-**License:** MIT
 
 ## Verified backups and recovery
 
@@ -216,7 +237,7 @@ Review the dashboard warning after deploying a new stack. Give each service with
 
 Configure separate `HEARTBEAT_URL` and `HEALTHCHECK_URL` monitors. The first tracks scheduler availability, including during uploads. The second tracks backup results. Check Docker health as well as restart counts. A stalled scheduler fails the healthcheck even when Streamlit responds.
 
-See [upgrade notes](v1.4.0_RELEASE_NOTES.md) for the TLS default and image changes.
+See the [2.1.0 release notes](v2.1.0_RELEASE_NOTES.md) for monitoring and recovery changes.
 
 ## Recovery
 
@@ -231,7 +252,7 @@ python -m app.recover --cloud --archive Backup_example.7z --password-file /run/s
 
 For unmapped v1.3 tar archives, the optional `--partial-legacy` flag or the corresponding Recovery checkbox skips external symlinks and FIFOs. Review `omissions.json` in the output directory. Default extraction remains strict. Mapped archives cannot use this exception. Older backups without a recovery map support offline recovery only.
 
-Omit `--cloud` for local archives and `--password-file` for an interactive prompt. Set `BACKUP_SOURCE_ID` to a stable, unique machine name before creating mapped archives. See [format limitations](v1.5.0_RELEASE_NOTES.md) and [disaster recovery design](docs/RECOVERY.md).
+Omit `--cloud` for local archives and `--password-file` for an interactive prompt. Set `BACKUP_SOURCE_ID` to a stable, unique machine name before creating mapped archives. See the [recovery design](docs/RECOVERY.md) for background.
 
 ## Live directory recovery
 
@@ -250,14 +271,14 @@ restore_helper() {
   docker run --rm --network none \
     -v "$PWD/backups:/backups" -v "$PWD/restore.json:/etc/restore.json:ro" \
     -v /srv/demo:/targets/srv/demo -v /var/run/docker.sock:/var/run/docker.sock \
-    --entrypoint python docker-backup-guard:local -m app.live "$@"
+    --entrypoint python ghcr.io/exoss/docker-backup-guard:2.1.0 -m app.live "$@"
 }
 restore_helper preview --result "$RESULT_ID"
 # After reviewing all replacements, affected containers and the change sample
 restore_helper apply --result "$RESULT_ID" --confirm "$PLAN_CODE"
 ```
 
-Build the local image with `docker build -t docker-backup-guard:local .`. The result ID comes from the recovery directory name. The plan code is the preview's `confirm` field. The preview lists up to 50 metadata differences per target. **Every selected directory is replaced in full**, including files outside the sample. Ensure service healthchecks test real readiness. Without one only running status is checked. Confirm application behavior independently.
+The result ID comes from the recovery directory name. The plan code is the preview's `confirm` field. The preview lists up to 50 metadata differences per target. **Every selected directory is replaced in full**, including files outside the sample. Ensure service healthchecks test real readiness. Without one only running status is checked. Confirm application behavior independently.
 
 The journal in `/backups/restore_active.json` blocks backups during interrupted recovery. After a power loss run `restore_helper resume` with the original configuration. If recovery fails, inspect the journal and retained directories before restarting anything. Completed jobs have a separate report under `/backups/restore_<run>.json`. Keep hidden sibling directories ending in `.old` or `.new` until the application has been independently verified. These contain plaintext. Remove them manually when safe.
 
@@ -287,8 +308,12 @@ Restic sends changed blocks from a local staging tree. Dashboard size represents
 
 On the first complete backup per scope and after seven days, a successful check permits expiry of verified snapshot IDs in that scope. `RETENTION_DAYS=0` disables deletion. Missing local history, unknown snapshots and partial captures cannot authorize deletion. Keep free space for prune operations. Set `RESTIC_TIMEOUT_SECONDS` to adjust the per-command timeout (default 10800). A timed-out job may leave a repository lock. Verify no job is running before manual maintenance.
 
-For a disposable offline trial of an image built from this checkout:
+Run an offline trial with disposable data from this checkout.
 
 ```sh
-docker run --rm --network none --memory 900m -i --entrypoint python docker-backup-guard:local - < tools/restic_trial.py
+docker run --rm --network none --memory 900m -i --entrypoint python ghcr.io/exoss/docker-backup-guard:2.1.0 - < tools/restic_trial.py
 ```
+
+## License
+
+MIT

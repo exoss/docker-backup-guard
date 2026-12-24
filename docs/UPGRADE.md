@@ -1,5 +1,7 @@
 # v1.3.0’dan doğrudan 2.1.0’a geçiş
 
+[English upgrade and rollback guide](UPGRADE.en.md)
+
 ## Önce eski kurulumu koruyun
 
 Ara sürüm kurmanız gerekmez. Yedekleme ve kurtarma işlemlerinin bitmesini bekleyin. Eski proje dizininde, konteynerleri kaldırmadan önce 2.1.0 kaynaklarındaki `tools/preserve_legacy.sh` dosyasını çalıştırın. Özel bir Compose proje adı veya dosyası kullandıysanız aynı `COMPOSE_PROJECT_NAME` ve `COMPOSE_FILE` değerlerini kullanın. Aşağıdaki örnekte yeni kod `../guard-2.1.0` dizinindedir.
